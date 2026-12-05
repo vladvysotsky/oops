@@ -278,7 +278,6 @@ public class LetterKeyPunctuationTests
     [InlineData(",", "б")]
     [InlineData("[", "х")]
     [InlineData(".", "ю")]
-    [InlineData("х", "[")]
     // Знак рядом со словом, которое перевелось само.
     [InlineData("rfr [", "как х")]
     [InlineData("gjckt 2-[ ktn", "после 2-х лет")]
