@@ -265,6 +265,17 @@ lands in the wrong window. The conditions it comes back under:
   between digits are never converted ("5,5" would positionally become "5?5").
   Numbers and protected words are skipped when looking for a converted
   neighbour — "rfr 5 кг ltkf" used to keep "rfr", whose neighbour was "5".
+  **A piece with no letters but typed on letter keys** — "2-[" is "2-х", "," is
+  "б" — got no direction at all from `DirectionOf` (it counts letters) and was
+  never converted. `LayoutPair.LetterKeyDirectionOf` counts symbols that give a
+  LOWERCASE letter on the same key of the other layout, i.e. unshifted keys
+  only: shifted ones would turn ":)" into "Ж)" and "<3" into "Б3". Such a piece
+  is never judged by the model (nothing to judge) and is converted only when it
+  is the whole scope or a neighbour converted ("gjckt 2-[ ktn" → "после 2-х
+  лет"); on its own inside a phrase it is an ordinary comma or full stop. It is
+  not a neighbour for other words, and a phrase whose only lettered word sits
+  next to one ("rfr [") counts as a single word. A piece that comes out
+  unchanged ("5,5", "3.14" — `KeepNumbers`) is skipped.
   None of this applies to a selection —
   see "Selection": there the conversion is literal, because a refusal there
   cannot be undone. Switched off by

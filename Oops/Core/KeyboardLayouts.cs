@@ -109,6 +109,35 @@ public sealed class LayoutPair
     }
 
     /// <summary>
+    /// Направление для куска БЕЗ букв, который всё же набран буквенными
+    /// клавишами: «2-[» — это «2-х», «,» — это «б». <see cref="DirectionOf"/>
+    /// на нём молчит, ведь букв нет ни одной раскладки, и раньше такой кусок
+    /// не переводился вообще.
+    ///
+    /// Считаются только знаки, которые на той же клавише другой раскладки дают
+    /// СТРОЧНУЮ букву, — то есть клавиши без Shift. С Shift получались бы
+    /// заглавные из смайликов и значков: «:)» → «Ж)», «&lt;3» → «Б3».
+    /// </summary>
+    public (KeyboardLayout From, KeyboardLayout To)? LetterKeyDirectionOf(string word)
+    {
+        int first = LetterKeys(First, Second, word), second = LetterKeys(Second, First, word);
+        if (first == 0 && second == 0) return null;
+        return first >= second ? (First, Second) : (Second, First);
+    }
+
+    private static int LetterKeys(KeyboardLayout from, KeyboardLayout to, string word)
+    {
+        int n = 0;
+        foreach (var c in word)
+        {
+            if (char.IsLetter(c) || !from.Produces(c)) continue;
+            var t = from.ConvertTo(to, c.ToString())[0];
+            if (char.IsLetter(t) && char.IsLower(t)) n++;
+        }
+        return n;
+    }
+
+    /// <summary>
     /// Какую пару взять из установленных раскладок.
     ///
     /// Выбранная в настройках — если обе раскладки всё ещё установлены и это

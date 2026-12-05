@@ -174,10 +174,23 @@ public static class LayoutConverter
         {
             if (run.IsSpace) continue;
             var direction = pair.DirectionOf(run.Text);
+            if (direction == null)
+            {
+                direction = pair.LetterKeyDirectionOf(run.Text);
+                run.LetterKeysOnly = direction != null;
+            }
             if (direction is not { } d) { previousWord = run; continue; }
+            var converted = KeepNumbers(run.Text, d.From.ConvertTo(d.To, run.Text));
+            // «5,5», «12:30»: знак между цифрами не переводится, и кусок выходит
+            // таким же — переводить в нём нечего.
+            if (converted == run.Text) { run.LetterKeysOnly = false; previousWord = run; continue; }
             run.From = d.From;
             run.To = d.To;
-            run.Converted = KeepNumbers(run.Text, d.From.ConvertTo(d.To, run.Text));
+            run.Converted = converted;
+
+            // Кусок из одних знаков решается позже, по соседям: модели его
+            // судить не по чему.
+            if (run.LetterKeysOnly) { previousWord = run; continue; }
             run.Gain = PlausibilityGain(run.Text, run.Converted, d.From, d.To);
 
             // Аббревиатура: модель её судить не может. «УФНС» как русское и
@@ -222,11 +235,26 @@ public static class LayoutConverter
         // «tot» −1.3, «photo.jpg» −0.7, «https://example.com» −0.4,
         // «get» −0.2. Порог их
         // держит и без запаса.
+        //
+        // Куски из одних знаков («rfr [») соседями не считаются: слово с буквами
+        // в такой фразе одно, и на него указали так же, как на одиночное.
+        bool singleWord = single || runs.Count(r => !r.IsSpace && !r.LetterKeysOnly) == 1;
         if (smart)
             foreach (var run in runs)
-                if (!run.IsSpace && run.To != null && !run.Convert && !run.Protected && run.Gain > 0
-                    && (single || HasConvertedNeighbour(runs, run)))
+                if (!run.IsSpace && run.To != null && !run.Convert && !run.Protected && !run.LetterKeysOnly
+                    && run.Gain > 0 && (singleWord || HasConvertedNeighbour(runs, run)))
                     run.Convert = true;
+
+        // Третий проход: куски без букв — «2-[», «,». Модель о них ничего не
+        // скажет, а сами по себе посреди фразы это обычные знаки препинания:
+        // запятая в нормальном тексте не должна становиться «б». Поэтому такой
+        // кусок переводится, только когда на него указали — он и есть вся
+        // область — или когда перевёлся сосед: «gjckt 2-[ ktn» → «после 2-х лет».
+        // В выделении то же правило: одинокая запятая в выделенной фразе
+        // уходит в ту же сторону, что и слова вокруг неё, или остаётся как была.
+        foreach (var run in runs)
+            if (run.LetterKeysOnly)
+                run.Convert = single || HasConvertedNeighbour(runs, run);
 
         var sb = new StringBuilder(text.Length);
         KeyboardLayout? target = null;
@@ -291,6 +319,11 @@ public static class LayoutConverter
         /// соседи слову не годится — она ничего не говорит о том, сломан ли текст вокруг.
         /// </summary>
         public bool Protected;
+        /// <summary>
+        /// Букв нет, но клавиши буквенные: «2-[», «,». Решается по соседям, и
+        /// соседом другим словам не служит — как и защищённое.
+        /// </summary>
+        public bool LetterKeysOnly;
     }
 
     /// <summary>Две буквы и больше, и все заглавные — «УФНС», «API», «ЬФСИЩЩЛ».</summary>
@@ -379,7 +412,7 @@ public static class LayoutConverter
                 // Числа и защищённые слова о тексте вокруг ничего не говорят и
                 // в соседи не годятся: иначе «rfr 5 кг ltkf» оставлял «rfr» —
                 // его соседом оказывалось «5», а оно не конвертируется никогда.
-                if (runs[i].IsSpace || runs[i].To == null || runs[i].Protected) continue;
+                if (runs[i].IsSpace || runs[i].To == null || runs[i].Protected || runs[i].LetterKeysOnly) continue;
                 return runs[i].Convert && runs[i].To == runs[at].To;
             }
             return false;

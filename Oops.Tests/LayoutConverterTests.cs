@@ -269,3 +269,38 @@ public class LayoutConverterTests
         Assert.Equal("5,5кг".Length, result.Length);
     }
 }
+
+public class LetterKeyPunctuationTests
+{
+    [Theory]
+    // Букв нет, но клавиши буквенные: «[» — это «х», «,» — «б».
+    [InlineData("2-[", "2-х")]
+    [InlineData(",", "б")]
+    [InlineData("[", "х")]
+    [InlineData(".", "ю")]
+    [InlineData("х", "[")]
+    // Знак рядом со словом, которое перевелось само.
+    [InlineData("rfr [", "как х")]
+    [InlineData("gjckt 2-[ ktn", "после 2-х лет")]
+    public void LetterKeysWithoutLettersAreConvertedWhenPointedAt(string input, string expected)
+        => Assert.Equal(expected, LayoutConverter.AutoConvert(input));
+
+    [Theory]
+    // Знак между цифрами — часть числа.
+    [InlineData("5,5")]
+    [InlineData("12:30")]
+    [InlineData("3.14")]
+    // Клавиши с Shift дали бы заглавные — это смайлики и значки, не опечатки.
+    [InlineData(":)")]
+    [InlineData("<3")]
+    public void NumbersAndShiftedSymbolsStayAsTheyAre(string input)
+        => Assert.Equal(input, LayoutConverter.AutoConvert(input));
+
+    [Fact]
+    public void APunctuationMarkAmongRealWordsStaysPut()
+    {
+        // Соседи не переводятся — значит, это обычная запятая, а не «б».
+        Assert.Equal("привет , как дела", LayoutConverter.AutoConvert("привет , как дела"));
+        Assert.Equal("hello , world", LayoutConverter.AutoConvert("hello , world"));
+    }
+}
