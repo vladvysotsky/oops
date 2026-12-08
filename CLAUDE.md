@@ -251,6 +251,10 @@ lands in the wrong window. The conditions it comes back under:
   the margin is safe because everything real measures negative: "email" −6.1,
   "password" −6.0, "online" −4.0, "Anderson" −4.0, "tot" −1.3, "photo.jpg" −0.7,
   "https://example.com" −0.4, "get" −0.2.
+  **A one-letter word needs no gain at all** when it is the scope or a
+  neighbour converted: one pair of boundaries tells the model nothing, Latin
+  "c" scored no worse than Russian "с", and "xnj nfv c &" kept its "c". In
+  that position it is a Russian preposition typed on the wrong layout.
   **Abbreviations are decided by pointing, not by the model.** A word of two or
   more letters, all uppercase, is not a word at all, and letter-pair statistics
   say nothing about it: real Russian abbreviations measured a gain of up to
@@ -276,6 +280,14 @@ lands in the wrong window. The conditions it comes back under:
   not a neighbour for other words, and a phrase whose only lettered word sits
   next to one ("rfr [") counts as a single word. A piece that comes out
   unchanged ("5,5", "3.14" — `KeepNumbers`) is skipped.
+  **A symbol that stays a symbol on the other layout** — Shift+digits and
+  Shift+slash: "&" is "?", "^" is ":", "$" is ";" — has neither letters nor
+  letter keys, so "xnj nfv c &" left the "&". It has no direction of its own
+  ("?" sits on different keys in both layouts), so it takes the direction of a
+  neighbour that converted (`ConvertedNeighbour`: left first, then right) and
+  converts only then — on its own "Tom & Jerry" keeps its ampersand. If the
+  result would contain letters it is left alone: ":)" next to a converted word
+  stays ":)", not "Ж)".
   None of this applies to a selection —
   see "Selection": there the conversion is literal, because a refusal there
   cannot be undone. Switched off by

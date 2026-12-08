@@ -137,6 +137,8 @@
   "news.2_4_2.settings.title": "Settings are no longer lost",
   "news.2_4_3.keys.body": "Symbols that sit on the keys of Russian letters — [ ] ; ' , . ` (х ъ ж э б ю ё) — are now converted even with no letters next to them: press the shortcut after “2-[” and you get “2-х”. Inside a phrase such a symbol converts together with the words around it, and among normal text it stays an ordinary comma or full stop. Numbers like 5,5 and 12:30 and smileys are left alone.",
   "news.2_4_3.keys.title": "“2-[” becomes “2-х”, “,” becomes “б”",
+  "news.2_4_4.symbols.body": "The symbols on Shift+digits differ between the Russian and English layouts: Shift+7 is “?” and “&”, Shift+6 is “:” and “^”. Such a symbol now converts together with the words around it: “xnj nfv c &” becomes “что там с ?”. Next to normal text it is left alone — “Tom & Jerry” stays as it is — and so are smileys.",
+  "news.2_4_4.symbols.title": "“&” becomes “?”, “^” becomes “:”",
   "news.header.hint": "Versions on the left, what they brought on the right. The shortcuts shown are the ones you have right now.",
   "news.header.plain": "What's new in oops",
   "news.header.updated": "oops has been updated to {0}",
