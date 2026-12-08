@@ -242,7 +242,8 @@ public static class LayoutConverter
         if (smart)
             foreach (var run in runs)
                 if (!run.IsSpace && run.To != null && !run.Convert && !run.Protected && !run.LetterKeysOnly
-                    && run.Gain > 0 && (singleWord || HasConvertedNeighbour(runs, run)))
+                    && (run.Gain > 0 || IsOneLetter(run.Text))
+                    && (singleWord || HasConvertedNeighbour(runs, run)))
                     run.Convert = true;
 
         // Третий проход: куски без букв — «2-[», «,». Модель о них ничего не
@@ -350,6 +351,16 @@ public static class LayoutConverter
         /// </summary>
         public bool LetterKeysOnly;
     }
+
+    /// <summary>
+    /// Слово из одной буквы — «c», «d», «z». Модель его не оценит: в нём одна
+    /// пара «начало — буква — конец», и латинская «c» выглядит не хуже
+    /// русской «с». На замере «xnj nfv c &» оставлял «c» латинской, хотя
+    /// соседи перевелись. Поэтому, когда на такое слово указали или соседи
+    /// перевелись, выигрыш не требуется: это почти наверняка предлог
+    /// «с», «в», «и», «к», «о», «у», «я», «а», набранный не в той раскладке.
+    /// </summary>
+    private static bool IsOneLetter(string word) => word.Count(char.IsLetter) == 1;
 
     /// <summary>Две буквы и больше, и все заглавные — «УФНС», «API», «ЬФСИЩЩЛ».</summary>
     private static bool IsAllCaps(string word)

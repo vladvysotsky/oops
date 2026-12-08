@@ -251,6 +251,10 @@ lands in the wrong window. The conditions it comes back under:
   the margin is safe because everything real measures negative: "email" −6.1,
   "password" −6.0, "online" −4.0, "Anderson" −4.0, "tot" −1.3, "photo.jpg" −0.7,
   "https://example.com" −0.4, "get" −0.2.
+  **A one-letter word needs no gain at all** when it is the scope or a
+  neighbour converted: one pair of boundaries tells the model nothing, Latin
+  "c" scored no worse than Russian "с", and "xnj nfv c &" kept its "c". In
+  that position it is a Russian preposition typed on the wrong layout.
   **Abbreviations are decided by pointing, not by the model.** A word of two or
   more letters, all uppercase, is not a word at all, and letter-pair statistics
   say nothing about it: real Russian abbreviations measured a gain of up to

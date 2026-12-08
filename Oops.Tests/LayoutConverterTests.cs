@@ -300,6 +300,8 @@ public class LetterKeyPunctuationTests
     [InlineData("xnj nfv c &", "что там с ?")]
     [InlineData("ghbdtn &", "привет ?")]
     [InlineData("ghbdtn ^ rfr ltkf", "привет : как дела")]
+    // Однобуквенное слово рядом с переведёнными — предлог, набранный не в той раскладке.
+    [InlineData("gjikb d rbyj", "пошли в кино")]
     public void ShiftedSymbolsFollowAConvertedNeighbour(string input, string expected)
         => Assert.Equal(expected, LayoutConverter.AutoConvert(input));
 
