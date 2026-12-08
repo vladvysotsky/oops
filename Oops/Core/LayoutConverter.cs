@@ -256,6 +256,31 @@ public static class LayoutConverter
             if (run.LetterKeysOnly)
                 run.Convert = single || HasConvertedNeighbour(runs, run);
 
+        // Четвёртый проход: знак, который и на другой раскладке остаётся
+        // знаком, — Shift+цифра и Shift+слэш: «&» это «?», «^» это «:», «$» это
+        // «;», «@» это «"». Букв в нём нет ни до, ни после, так что ни модель,
+        // ни подсчёт буквенных клавиш его не видят, и «xnj nfv c &» оставалось
+        // «что там с &». Направления у него своего нет — «?» стоит в обеих
+        // раскладках на разных клавишах, — поэтому оно берётся у соседа, и
+        // только у соседа, который перевёлся: сам по себе «&» в нормальном
+        // тексте — обычный амперсанд.
+        //
+        // Если в результате появились бы буквы, кусок не трогаем: «:)» стал бы
+        // «Ж)», «<3» — «Б3». Буквы из знаков даёт только прошлый проход, и там
+        // это клавиши без Shift, а не смайлики.
+        foreach (var run in runs)
+        {
+            if (run.IsSpace || run.To != null || run.Text.Any(char.IsLetter)) continue;
+            var neighbour = ConvertedNeighbour(runs, run);
+            if (neighbour == null) continue;
+            var converted = KeepNumbers(run.Text, neighbour.From!.ConvertTo(neighbour.To!, run.Text));
+            if (converted == run.Text || converted.Any(char.IsLetter)) continue;
+            run.From = neighbour.From;
+            run.To = neighbour.To;
+            run.Converted = converted;
+            run.Convert = true;
+        }
+
         var sb = new StringBuilder(text.Length);
         KeyboardLayout? target = null;
         int skipped = 0;
@@ -403,20 +428,39 @@ public static class LayoutConverter
     private static bool HasConvertedNeighbour(List<Run> runs, Run run)
     {
         int at = runs.IndexOf(run);
-        return Neighbour(runs, at, -1) || Neighbour(runs, at, +1);
+        return Converted(Nearest(runs, at, -1)) || Converted(Nearest(runs, at, +1));
 
-        static bool Neighbour(List<Run> runs, int at, int step)
+        bool Converted(Run? n) => n is { Convert: true } && n.To == run.To;
+    }
+
+    /// <summary>
+    /// Ближайшее слово, сконвертированное в любую сторону, — слева, а если
+    /// там нет, справа. Нужно знаку без своего направления: он идёт за соседом.
+    /// </summary>
+    private static Run? ConvertedNeighbour(List<Run> runs, Run run)
+    {
+        int at = runs.IndexOf(run);
+        var left = Nearest(runs, at, -1);
+        if (left is { Convert: true }) return left;
+        var right = Nearest(runs, at, +1);
+        return right is { Convert: true } ? right : null;
+    }
+
+    /// <summary>
+    /// Ближайшее слово в сторону step, которое годится в соседи. Числа и
+    /// защищённые слова о тексте вокруг ничего не говорят: иначе «rfr 5 кг
+    /// ltkf» оставлял «rfr» — его соседом оказывалось «5», а оно не
+    /// конвертируется никогда. Куски из одних знаков — тоже.
+    /// </summary>
+    private static Run? Nearest(List<Run> runs, int at, int step)
+    {
+        for (int i = at + step; i >= 0 && i < runs.Count; i += step)
         {
-            for (int i = at + step; i >= 0 && i < runs.Count; i += step)
-            {
-                // Числа и защищённые слова о тексте вокруг ничего не говорят и
-                // в соседи не годятся: иначе «rfr 5 кг ltkf» оставлял «rfr» —
-                // его соседом оказывалось «5», а оно не конвертируется никогда.
-                if (runs[i].IsSpace || runs[i].To == null || runs[i].Protected || runs[i].LetterKeysOnly) continue;
-                return runs[i].Convert && runs[i].To == runs[at].To;
-            }
-            return false;
+            var r = runs[i];
+            if (r.IsSpace || r.To == null || r.Protected || r.LetterKeysOnly) continue;
+            return r;
         }
+        return null;
     }
 
     /// <summary>

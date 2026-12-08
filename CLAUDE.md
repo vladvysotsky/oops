@@ -276,6 +276,14 @@ lands in the wrong window. The conditions it comes back under:
   not a neighbour for other words, and a phrase whose only lettered word sits
   next to one ("rfr [") counts as a single word. A piece that comes out
   unchanged ("5,5", "3.14" — `KeepNumbers`) is skipped.
+  **A symbol that stays a symbol on the other layout** — Shift+digits and
+  Shift+slash: "&" is "?", "^" is ":", "$" is ";" — has neither letters nor
+  letter keys, so "xnj nfv c &" left the "&". It has no direction of its own
+  ("?" sits on different keys in both layouts), so it takes the direction of a
+  neighbour that converted (`ConvertedNeighbour`: left first, then right) and
+  converts only then — on its own "Tom & Jerry" keeps its ampersand. If the
+  result would contain letters it is left alone: ":)" next to a converted word
+  stays ":)", not "Ж)".
   None of this applies to a selection —
   see "Selection": there the conversion is literal, because a refusal there
   cannot be undone. Switched off by

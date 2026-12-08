@@ -295,6 +295,23 @@ public class LetterKeyPunctuationTests
     public void NumbersAndShiftedSymbolsStayAsTheyAre(string input)
         => Assert.Equal(input, LayoutConverter.AutoConvert(input));
 
+    [Theory]
+    // Знак, который на другой раскладке остаётся знаком: Shift+7 — «&» и «?».
+    [InlineData("xnj nfv c &", "что там с ?")]
+    [InlineData("ghbdtn &", "привет ?")]
+    [InlineData("ghbdtn ^ rfr ltkf", "привет : как дела")]
+    public void ShiftedSymbolsFollowAConvertedNeighbour(string input, string expected)
+        => Assert.Equal(expected, LayoutConverter.AutoConvert(input));
+
+    [Theory]
+    // Соседи не перевелись — это настоящий амперсанд.
+    [InlineData("Tom & Jerry", "Tom & Jerry")]
+    [InlineData("&", "&")]
+    // Из знаков вышли бы буквы — смайлик остаётся смайликом и рядом с переводом.
+    [InlineData("ghbdtn :)", "привет :)")]
+    public void ShiftedSymbolsStayWithoutAConvertedNeighbour(string input, string expected)
+        => Assert.Equal(expected, LayoutConverter.AutoConvert(input));
+
     [Fact]
     public void APunctuationMarkAmongRealWordsStaysPut()
     {
