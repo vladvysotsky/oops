@@ -144,7 +144,9 @@ grows on a real write), and the previous content is restored immediately from
 `ClipboardSnapshot`, using the formats that exclude it from the Win+V history.
 The snapshot copies the bytes of every format through Win32, not just the text:
 restoring only text silently destroyed screenshots, copied files and Excel
-ranges. If the snapshot cannot be taken, Ctrl+C is not sent at all. Handles that
+ranges. The essential formats come first and the rest only within a time and
+size budget: Excel renders each of its two dozen formats on request, and the
+hotkey would hang on a large range. If the snapshot cannot be taken, Ctrl+C is not sent at all. Handles that
 are not plain memory (GDI objects, live OLE pointers) are skipped.
 `TryRead` pumps messages while it waits, so go through `App.ReadSelection`: its
 flag drops a second press that would otherwise run nested inside the first.
@@ -408,10 +410,11 @@ lands in the wrong window. The conditions it comes back under:
   but the VK of a letter or digit IS the character, Shift stood next to it, and
   the log was a readable keylog, passwords included, that the settings asked
   users to attach to a public issue. `Log.DescribeKey` names only modifiers and
-  F1–F24; everything else is "клавиша" even under Ctrl/Alt, because a stuck
-  modifier is one of the failures the log is turned on for, and AltGr types
-  text. Plain typing is one rate-limited line (`Rarely`): one line per key would
-  give away password length and rhythm. Nothing is logged about keys while
+  F1–F24; everything else gets no line of its own even under Ctrl/Alt, because a
+  stuck modifier is one of the failures the log is turned on for, and AltGr
+  types text. Shift presses are not written either: they mark the capitals.
+  All of that is one rate-limited line (`Rarely`): one line per key would give
+  away password length and rhythm. Nothing is logged about keys while
   disabled or paused. Never add a VK, a character or a buffer's content to a log
   line. `DeleteOldKeyLogs` removes the old `oops-*.log` files on every start,
   new ones are `diag-*.log`. The file is capped at 8 MB, the last five are kept.
@@ -857,8 +860,9 @@ user block the program from starting forever.
   counter bumped by any click or non-hotkey key: inside the same window the
   caret may already be elsewhere, and erasing would eat somebody else's text.
   When the place is gone the text is not dropped silently and no window is
-  opened mid-typing: `TextNotInserted` shows a balloon, and a click on it shows
-  the text with a Copy button. Any new feature that types later than the press
+  opened mid-typing: `TextNotInserted` shows a balloon and a tray menu item
+  (a balloon alone gets missed, and Do Not Disturb hides it); either shows the
+  text with a Copy button. Any new feature that types later than the press
   must do the same.
 - **Whatever makes the voice hotkey deaf must stop the recording**
   (`App.DiscardVoice`): turning the program off, opening settings, locking the

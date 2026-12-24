@@ -16,26 +16,22 @@ public class LogTests
             for (int mods = 0; mods < 16; mods++)
             {
                 var line = Log.DescribeKey(vk, (mods & 1) != 0, (mods & 2) != 0, (mods & 4) != 0, (mods & 8) != 0);
-                if (!harmless) Assert.DoesNotContain("VK", line ?? "");
+                if (!harmless) Assert.Null(line);
             }
             if (!harmless) Assert.Equal("клавиша", Log.KeyName(vk));
         }
     }
 
-    [Theory]
-    [InlineData(0x41, false)]   // A
-    [InlineData(0x41, true)]    // Shift+A
-    [InlineData(0x31, false)]   // 1
-    [InlineData(0xA0, true)]    // сам Shift: перед заглавной буквой
-    public void PlainTypingGetsNoLineOfItsOwn(int vk, bool shift)
-        => Assert.Null(Log.DescribeKey(vk, false, false, shift, false));
+    [Fact]
+    public void ShiftPressIsNotWrittenEvenUnderAStuckCtrl()
+        => Assert.Null(Log.DescribeKey(0xA0, true, false, true, false));   // показал бы, где заглавные
 
     [Fact]
     public void ChordsStayReadable()
     {
         // Ради этого лог и включают: видно, сошлось ли сочетание.
         Assert.Equal("Ctrl+Win+VK 0x5B", Log.DescribeKey(0x5B, true, false, false, true));
-        Assert.Equal("Ctrl+Alt+клавиша", Log.DescribeKey(0x20, true, true, false, false));
+        Assert.Equal("Ctrl+Shift+Win+VK 0x5B", Log.DescribeKey(0x5B, true, false, true, true));
     }
 
     [Fact]

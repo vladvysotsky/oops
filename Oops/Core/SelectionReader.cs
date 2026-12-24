@@ -28,12 +28,16 @@ internal static class SelectionReader
     /// Возвращает выделенный текст или null, если выделения нет.
     /// Вызывать только из UI-потока (Clipboard требует STA).
     /// </summary>
-    public static string? TryRead()
+    /// <param name="stillThere">
+    /// Активно ли ещё нужное окно. Снимок буфера обмена может занять время, и
+    /// Ctrl+C не должен уйти в другое.
+    /// </param>
+    public static string? TryRead(Func<bool> stillThere)
     {
         // Не смогли сохранить прежнее содержимое — не посылаем и Ctrl+C: он бы
         // его затёр. Лучше промолчать один раз, чем потерять скопированное.
         var previous = ClipboardSnapshot.Take();
-        if (previous == null) return null;
+        if (previous == null || !stillThere()) return null;
 
         uint seqBefore = GetClipboardSequenceNumber();
         Sender.SendCtrlKey('C');

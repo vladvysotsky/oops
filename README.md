@@ -173,8 +173,8 @@ combination for itself" from "the program did not recognise it".
 
 Right below it is **DIAGNOSTICS**: a detailed log for the case where the program
 stops responding after a while. Only Ctrl, Alt, Shift, Win and the F keys are
-recorded; any other key is written as just "key", so what you type cannot be
-read from the log. Versions before 2.4.5 did record the code of every key — do
+recorded; about other keys it only says that they reach the program, so what
+you type cannot be read from the log. Versions before 2.4.5 did record the code of every key — do
 not share log files made by them.
 
 ## 🔨 Building from source

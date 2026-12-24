@@ -79,10 +79,14 @@ public sealed class TrayContext : ApplicationContext
         // Готовый текст, которому некуда деться: окно сменили, пока он считался.
         // Окно посреди чужой печати открывать нельзя, поэтому уведомление, а сам
         // текст — по клику, с кнопкой «Скопировать».
-        _app.TextNotInserted += (_, text) => ShowBalloon(
-            L10n.T("notInserted.title"), L10n.T("notInserted.body"),
-            () => Notice.Info(null, L10n.T("notInserted.title"),
-                L10n.T("notInserted.window"), details: text));
+        // Уведомление легко пропустить (а «Не беспокоить» его и не покажет),
+        // поэтому текст ждёт ещё и в меню, пока его не откроют.
+        _app.TextNotInserted += (_, text) =>
+        {
+            _notInserted = text;
+            _miNotInserted.Visible = true;
+            ShowBalloon(L10n.T("notInserted.title"), L10n.T("notInserted.body"), ShowNotInserted);
+        };
 
         // Хоткей перевода без скачанных моделей обязан сказать об этом, а не
         // промолчать: молчащий хоткей неотличим от сломанной программы — на
@@ -203,6 +207,9 @@ public sealed class TrayContext : ApplicationContext
         _miResume = new ToolStripMenuItem();
         _miResume.Click += (_, _) => { _app.Resume(); RefreshPauseState(); };
 
+        _miNotInserted = new ToolStripMenuItem(L10n.T("tray.notInserted")) { Visible = _notInserted != null };
+        _miNotInserted.Click += (_, _) => ShowNotInserted();
+
         var miSettings = new ToolStripMenuItem(L10n.T("tray.settings"));
         miSettings.Click += (_, _) => ShowSettings();
 
@@ -238,6 +245,7 @@ public sealed class TrayContext : ApplicationContext
             _miEnabled,
             _miPause,
             _miResume,
+            _miNotInserted,
             new ToolStripSeparator(),
             miSnippets,
             miSettings,
@@ -392,6 +400,18 @@ public sealed class TrayContext : ApplicationContext
     }
 
     private Action? _balloonClicked;
+
+    /// <summary>Последний ненапечатанный текст. Живёт только в памяти.</summary>
+    private string? _notInserted;
+    private ToolStripMenuItem _miNotInserted = new();
+
+    private void ShowNotInserted()
+    {
+        if (_notInserted is not { } text) return;
+        _notInserted = null;
+        _miNotInserted.Visible = false;
+        Notice.Info(null, L10n.T("notInserted.title"), L10n.T("notInserted.window"), details: text);
+    }
 
     /// <summary>
     /// Подсказка у иконки, когда ничего не пишется: о найденном обновлении она

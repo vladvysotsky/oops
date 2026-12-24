@@ -19,7 +19,7 @@ namespace Oops.Core;
 public sealed class ClipboardSnapshot
 {
     private const uint CF_TEXT = 1, CF_BITMAP = 2, CF_METAFILEPICT = 3, CF_OEMTEXT = 7,
-        CF_DIB = 8, CF_PALETTE = 9, CF_UNICODETEXT = 13, CF_ENHMETAFILE = 14, CF_DIBV5 = 17;
+        CF_DIB = 8, CF_PALETTE = 9, CF_UNICODETEXT = 13, CF_ENHMETAFILE = 14, CF_HDROP = 15, CF_DIBV5 = 17;
     private const uint GMEM_MOVEABLE = 0x0002;
 
     /// <summary>
@@ -43,6 +43,21 @@ public sealed class ClipboardSnapshot
         "CanUploadToCloudClipboard",
     };
 
+    /// <summary>Сколько времени и памяти тратим на второстепенные форматы.</summary>
+    private const int BudgetMs = 400;
+    private const long BudgetBytes = 128L * 1024 * 1024;
+
+    /// <summary>То, потерю чего человек заметит, — первым.</summary>
+    private static int Priority(uint format) => format switch
+    {
+        CF_HDROP or CF_DIB or CF_DIBV5 or CF_UNICODETEXT => 0,
+        _ => NameOf(format) switch
+        {
+            "Preferred DropEffect" or "PNG" or "HTML Format" or "Rich Text Format" => 1,
+            _ => 2,
+        },
+    };
+
     private readonly List<(uint Format, byte[] Data)> _items = new();
 
     private ClipboardSnapshot() { }
@@ -59,23 +74,39 @@ public sealed class ClipboardSnapshot
         if (!Open(IntPtr.Zero)) return null;
         try
         {
-            var snapshot = new ClipboardSnapshot();
-            bool text = false, image = false;
+            var formats = new List<uint>();
+            bool image = false;
             uint format = 0;
             while ((format = EnumClipboardFormats(format)) != 0)
             {
                 // Windows сама достраивает родственные форматы (Unicode ↔ ANSI,
                 // DIB ↔ DIBV5) и перечисляет их ПОСЛЕ исходного. Хватает
-                // первого из семейства, а второй снимок экрана весил бы ещё
+                // одного из семейства, а второй снимок экрана весил бы ещё
                 // десятки мегабайт.
                 if (format is CF_TEXT or CF_OEMTEXT && IsClipboardFormatAvailable(CF_UNICODETEXT)) continue;
-                if (format == CF_UNICODETEXT) { if (text) continue; text = true; }
                 if (format is CF_DIB or CF_DIBV5) { if (image) continue; image = true; }
-                if (!IsPlainMemory(format)) continue;
-
-                var data = Read(format);
-                if (data != null) snapshot._items.Add((format, data));
+                if (IsPlainMemory(format)) formats.Add(format);
             }
+
+            // Excel и Word готовят данные только по запросу, и на большой
+            // таблице каждый из двух десятков форматов — это время, пока
+            // хоткей стоит. Поэтому сначала главное, а остальное — пока есть
+            // время и место.
+            var data = new Dictionary<uint, byte[]>();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            long total = 0;
+            foreach (var f in formats.OrderBy(Priority))
+            {
+                if (data.Count > 0 && (watch.ElapsedMilliseconds > BudgetMs || total > BudgetBytes)) break;
+                if (Read(f) is not { } bytes) continue;
+                data[f] = bytes;
+                total += bytes.Length;
+            }
+
+            // Порядок форматов — исходный: приложения берут первый подходящий.
+            var snapshot = new ClipboardSnapshot();
+            foreach (var f in formats)
+                if (data.TryGetValue(f, out var bytes)) snapshot._items.Add((f, bytes));
             return snapshot;
         }
         finally { CloseClipboard(); }
@@ -114,11 +145,15 @@ public sealed class ClipboardSnapshot
         if (format is CF_BITMAP or CF_METAFILEPICT or CF_PALETTE or CF_ENHMETAFILE) return false;
         if (format is >= 0x0080 and <= 0x008E) return false;
         if (format is >= 0x0200 and <= 0x03FF) return false;
-        if (format < 0xC000) return true;
+        return !LiveObjects.Contains(NameOf(format));
+    }
 
+    /// <summary>Имя зарегистрированного формата; у стандартных имени нет.</summary>
+    private static string NameOf(uint format)
+    {
+        if (format < 0xC000) return string.Empty;
         var name = new StringBuilder(256);
-        return GetClipboardFormatName(format, name, name.Capacity) == 0
-            || !LiveObjects.Contains(name.ToString());
+        return GetClipboardFormatName(format, name, name.Capacity) == 0 ? string.Empty : name.ToString();
     }
 
     private static byte[]? Read(uint format)
@@ -135,6 +170,7 @@ public sealed class ClipboardSnapshot
             Marshal.Copy(source, data, 0, data.Length);
             return data;
         }
+        catch (OutOfMemoryException) { return null; }
         finally { GlobalUnlock(handle); }
     }
 

@@ -123,11 +123,11 @@ public sealed class App : IDisposable
     /// </summary>
     private volatile bool _readingSelection;
 
-    private string? ReadSelection()
+    private string? ReadSelection(IntPtr window)
     {
         if (_readingSelection) return null;
         _readingSelection = true;
-        try { return SelectionReader.TryRead(); }
+        try { return SelectionReader.TryRead(() => StillActive(window)); }
         finally { _readingSelection = false; }
     }
 
@@ -660,7 +660,7 @@ public sealed class App : IDisposable
 
     private bool TryConvertSelection(bool layout, IntPtr window)
     {
-        var selection = ReadSelection();
+        var selection = ReadSelection(window);
         if (string.IsNullOrEmpty(selection)) return false;
 
         if (selection.Length > MaxSelectionLength)
@@ -738,7 +738,7 @@ public sealed class App : IDisposable
         // значит, что переведённый кусок уже не там, где был.
         var place = Here();
         var typed = _buffer.Snapshot();
-        var source = typed.Length > 0 ? typed : ReadSelection();
+        var source = typed.Length > 0 ? typed : ReadSelection(window);
         if (string.IsNullOrWhiteSpace(source)) return;
 
         // Стираем ровно столько, сколько сами вели в ленте. Выделение стирать не
@@ -776,6 +776,7 @@ public sealed class App : IDisposable
                     || !Sender.SendBackspaces(erase, place.Window)
                     || !Sender.SendUnicode(result!, place.Window))
                     TextNotInserted?.Invoke(this, result!);
+                NoteActivity();     // каретка сдвинулась — идущей диктовке это важно
 
                 // Напечатали не то, что вели в ленте, — она больше не отражает экран.
                 ResetAll();
@@ -875,19 +876,28 @@ public sealed class App : IDisposable
     /// сколько напечатали сами, и только пока каретка стоит там же, — чужой
     /// текст в поле не страдает. false — печатать некуда или печать прервали.
     /// </summary>
-    private bool ApplyVoiceText(string text)
+    /// <param name="expected">
+    /// Место, где нажали «стоп», — для последнего прохода. null — человек ещё
+    /// говорит: пока не напечатано ни буквы, привязываться не к чему, ведь
+    /// сначала нажать хоткей, а потом кликнуть в поле — обычный порядок.
+    /// </param>
+    private bool ApplyVoiceText(string text, Place? expected = null)
     {
         text ??= string.Empty;
         VoicePartial?.Invoke(this, text);
-        if (_voiceDetached) return false;
         if (text == _voiceTyped) return true;
+        if (_voiceDetached) return false;
 
+        // Место сверяем ПОСЛЕ ожидания: зажатый Alt — это часто как раз
+        // Alt+Tab, и окно сменится, пока мы ждём его отпускания.
         Sender.WaitForModifiersReleased();
-
-        // Пока не напечатано ни буквы, привязываться не к чему: сначала нажать
-        // хоткей, а потом кликнуть в нужное поле — обычный порядок действий.
-        if (_voiceTyped.Length == 0) _voicePlace = Here();
-        else if (Here() != _voicePlace) return false;
+        var here = Here();
+        if (_voiceTyped.Length == 0)
+        {
+            if (expected != null && here != expected) return false;
+            _voicePlace = here;
+        }
+        else if (here != _voicePlace) return false;
 
         int common = 0;
         while (common < text.Length && common < _voiceTyped.Length
@@ -897,9 +907,24 @@ public sealed class App : IDisposable
                     && Sender.SendUnicode(text[common..], _voicePlace.Window);
         if (done) _voiceTyped = text;
 
+        // Каретка сдвинулась — перевод, который ещё считается, обязан это
+        // заметить. Своё место двигаем следом, но только если между делом не
+        // вмешался человек: тогда оно устарело по-настоящему.
+        int activity = Interlocked.Increment(ref _activity);
+        if (activity == _voicePlace.Activity + 1) _voicePlace = _voicePlace with { Activity = activity };
+
         // Напечатали не то, что вели в ленте, — она больше не отражает экран.
         ResetAll();
         return done;
+    }
+
+    /// <summary>
+    /// Те же слова? Последний проход часто меняет только точку или заглавную.
+    /// </summary>
+    private static bool SameWords(string a, string b)
+    {
+        static string Words(string s) => new(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        return Words(a) == Words(b);
     }
 
     /// <summary>
@@ -909,15 +934,20 @@ public sealed class App : IDisposable
     /// </summary>
     public void DiscardVoice()
     {
-        if (!_recorder.IsRecording && !_transcribing) return;
+        if (!_recorder.IsRecording)
+        {
+            // Микрофон уже выключен, человек договорил и ждёт текст. Печатать
+            // его теперь некуда, но терять нельзя: отдадим через TextNotInserted.
+            if (_transcribing) _voiceDetached = true;
+            return;
+        }
 
-        bool recording = _recorder.IsRecording;
-        _voiceSession++;            // результат, который ещё считается, не нужен
+        _voiceSession++;            // проход, который ещё считается, не нужен
         _voiceTick.Stop();
         _voiceCts?.Cancel();
         _recorder.Stop();
         _voiceTyped = string.Empty;
-        if (recording) VoiceRecordingChanged?.Invoke(this, false);
+        VoiceRecordingChanged?.Invoke(this, false);
         VoiceFinished?.Invoke(this, EventArgs.Empty);
         Log.Write("диктовка отброшена");
     }
@@ -935,7 +965,8 @@ public sealed class App : IDisposable
         VoiceRecordingChanged?.Invoke(this, false);
         if (wav == null) { VoiceFinished?.Invoke(this, EventArgs.Empty); return; }
         int session = _voiceSession;
-        if (window == IntPtr.Zero) window = _voicePlace.Window;
+        var target = new Place(window == IntPtr.Zero ? _voicePlace.Window : window,
+            Volatile.Read(ref _activity));
 
         VoiceRecognising?.Invoke(this, EventArgs.Empty);
         _transcribing = true;
@@ -962,8 +993,9 @@ public sealed class App : IDisposable
                 bool lost = false;
                 if (!string.IsNullOrWhiteSpace(text))
                 {
-                    if (_voiceTyped.Length == 0 && GetForegroundWindow() != window) _voiceDetached = true;
-                    lost = !ApplyVoiceText(text);
+                    // Отправили сообщение, не остановив диктовку: всё сказанное
+                    // уже напечатано, и тревожить человека незачем.
+                    lost = !ApplyVoiceText(text, target) && !SameWords(text, _voiceTyped);
                 }
                 _voiceTyped = string.Empty;
                 VoiceFinished?.Invoke(this, EventArgs.Empty);
@@ -983,7 +1015,7 @@ public sealed class App : IDisposable
         Sender.ReleaseHotkeyModifiers();
 
         if (!StillActive(window)) return;
-        var selection = ReadSelection();
+        var selection = ReadSelection(window);
         if (string.IsNullOrEmpty(selection))
         {
             ReplaceNeedsSelection?.Invoke(this, EventArgs.Empty);
@@ -994,6 +1026,10 @@ public sealed class App : IDisposable
         // результат надо в то окно, где лежит выделение, а не в последнее
         // активное — им к моменту закрытия может оказаться что угодно.
         _replaceTarget = window;
+
+        // Пока окно замены открыто, хоткеи молчат, и остановить диктовку было
+        // бы нечем. Сказанное не пропадёт: оно уйдёт в TextNotInserted.
+        StopVoice();
         ReplaceRequested?.Invoke(this, selection);
     }
 

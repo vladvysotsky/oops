@@ -129,18 +129,18 @@ internal sealed class SnippetPickerForm : ThemedForm
             // SuppressKeyPress, а не только Handled: иначе список, когда фокус
             // на нём, сдвинул бы выбор ещё раз сам.
             case Keys.Down:
-                Move(+1);
+                MoveSelection(+1);
                 e.Handled = e.SuppressKeyPress = true;
                 break;
             case Keys.Up:
-                Move(-1);
+                MoveSelection(-1);
                 e.Handled = e.SuppressKeyPress = true;
                 break;
         }
         base.OnKeyDown(e);
     }
 
-    private void Move(int delta)
+    private void MoveSelection(int delta)
     {
         if (_shown.Count == 0) return;
         _list.SelectedIndex = Math.Clamp(_list.SelectedIndex + delta, 0, _shown.Count - 1);
