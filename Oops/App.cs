@@ -190,7 +190,7 @@ public sealed class App : IDisposable
     /// </summary>
     private bool _voiceDetached;
 
-    /// <summary>Номер диктовки: по нему отброшенная узнаёт, что её не ждут.</summary>
+    /// <summary>Номер диктовки: промежуточный проход прошлой к новой не относится.</summary>
     private int _voiceSession;
     private CancellationTokenSource? _voiceCts;
 
@@ -333,7 +333,7 @@ public sealed class App : IDisposable
         if (e.Reason is Microsoft.Win32.SessionSwitchReason.SessionLock
             or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect
             or Microsoft.Win32.SessionSwitchReason.RemoteDisconnect)
-            _uiContext.Post(_ => DiscardVoice(), null);
+            _uiContext.Post(_ => EndVoice(), null);
     }
 
     private void ResetAll()
@@ -905,7 +905,9 @@ public sealed class App : IDisposable
 
         bool done = Sender.SendBackspaces(_voiceTyped.Length - common, _voicePlace.Window)
                     && Sender.SendUnicode(text[common..], _voicePlace.Window);
-        if (done) _voiceTyped = text;
+        // Прервали посередине — сколько осталось на экране, неизвестно. Сказать
+        // «напечатано прежнее» нельзя: оно уже стёрто, и пропажу не заметили бы.
+        _voiceTyped = done ? text : string.Empty;
 
         // Каретка сдвинулась — перевод, который ещё считается, обязан это
         // заметить. Своё место двигаем следом, но только если между делом не
@@ -928,28 +930,18 @@ public sealed class App : IDisposable
     }
 
     /// <summary>
-    /// Останавливает диктовку и выбрасывает её: программу выключили, открыли
-    /// настройки или заблокировали компьютер. Раньше микрофон продолжал писать,
-    /// а хоткей уже не слушался, и выключить запись было нечем.
+    /// Заканчивает диктовку, когда остановить её хоткеем уже нельзя: программу
+    /// выключили, открыли настройки или заблокировали компьютер. Раньше
+    /// микрофон продолжал писать, а выключить его было нечем.
+    ///
+    /// Печатать дальше ничего не будем, но и сказанное не теряем: расшифровка
+    /// уйдёт в <see cref="TextNotInserted"/>.
     /// </summary>
-    public void DiscardVoice()
+    public void EndVoice()
     {
-        if (!_recorder.IsRecording)
-        {
-            // Микрофон уже выключен, человек договорил и ждёт текст. Печатать
-            // его теперь некуда, но терять нельзя: отдадим через TextNotInserted.
-            if (_transcribing) _voiceDetached = true;
-            return;
-        }
-
-        _voiceSession++;            // проход, который ещё считается, не нужен
-        _voiceTick.Stop();
-        _voiceCts?.Cancel();
-        _recorder.Stop();
-        _voiceTyped = string.Empty;
-        VoiceRecordingChanged?.Invoke(this, false);
-        VoiceFinished?.Invoke(this, EventArgs.Empty);
-        Log.Write("диктовка отброшена");
+        if (!_recorder.IsRecording && !_transcribing) return;
+        _voiceDetached = true;
+        StopVoice();
     }
 
     /// <param name="window">
@@ -964,7 +956,6 @@ public sealed class App : IDisposable
         var wav = _recorder.Stop();
         VoiceRecordingChanged?.Invoke(this, false);
         if (wav == null) { VoiceFinished?.Invoke(this, EventArgs.Empty); return; }
-        int session = _voiceSession;
         var target = new Place(window == IntPtr.Zero ? _voicePlace.Window : window,
             Volatile.Read(ref _activity));
 
@@ -980,7 +971,6 @@ public sealed class App : IDisposable
             _uiContext.Post(_ =>
             {
                 _transcribing = false;
-                if (session != _voiceSession) return;   // диктовку отбросили
                 if (error != null)
                 {
                     VoiceFinished?.Invoke(this, EventArgs.Empty);

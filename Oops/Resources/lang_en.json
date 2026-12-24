@@ -145,7 +145,7 @@
   "news.2_4_5.log.title": "Important: the detailed log no longer records which keys you press",
   "news.2_4_5.update.body": "Nothing to do. If a new version has no checksum to verify the file with, the app refuses to install it; it used to install it silently.",
   "news.2_4_5.update.title": "An update without a checksum is not installed",
-  "news.2_4_5.voice.body": "Dictation stops when you turn oops off, open the settings or lock the computer. Recording used to go on in those cases.",
+  "news.2_4_5.voice.body": "Dictation stops when you turn oops off, open the settings or lock the computer. Recording used to go on in those cases. What you said is not lost: the text is in the tray menu, “Show the text that was not typed”.",
   "news.2_4_5.voice.title": "The microphone turns off with the app",
   "news.2_4_5.window.body": "If you switch windows or click elsewhere while a translation or transcript is being prepared, the app erases and types nothing. The text is not lost: click the notification or choose “Show the text that was not typed” in the tray menu, and copy it from there.",
   "news.2_4_5.window.title": "Text no longer goes to the wrong window",

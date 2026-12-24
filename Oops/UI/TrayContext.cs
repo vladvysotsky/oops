@@ -188,7 +188,7 @@ public sealed class TrayContext : ApplicationContext
         _miEnabled.Click += (_, _) =>
         {
             _app.Settings.Enabled = !_app.Settings.Enabled;
-            if (!_app.Settings.Enabled) _app.DiscardVoice();
+            if (!_app.Settings.Enabled) _app.EndVoice();
             _app.Settings.Save();
             RefreshEnabledState();
         };
@@ -289,7 +289,7 @@ public sealed class TrayContext : ApplicationContext
         // использовать — нажатие текущего хоткея перехватил бы хук.
         _app.HotkeysSuspended = true;
         // Хоткей диктовки тоже молчит, остановить её было бы нечем.
-        _app.DiscardVoice();
+        _app.EndVoice();
         try
         {
             using var form = new SettingsForm(_app.Settings,

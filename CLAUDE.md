@@ -865,8 +865,9 @@ user block the program from starting forever.
   text with a Copy button. Any new feature that types later than the press
   must do the same.
 - **Whatever makes the voice hotkey deaf must stop the recording**
-  (`App.DiscardVoice`): turning the program off, opening settings, locking the
-  session. Otherwise the microphone stays on with nothing to turn it off.
+  (`App.EndVoice`): turning the program off, opening settings, locking the
+  session. Otherwise the microphone stays on with nothing to turn it off. What
+  was said is not thrown away: it goes to `TextNotInserted`.
 - **Detecting "is a text field focused" is NOT a usable guard** — it was
   considered for the case above and rejected. `GetGUIThreadInfo().hwndCaret` is
   empty in Chromium, Electron and anything else that draws its own caret, which
