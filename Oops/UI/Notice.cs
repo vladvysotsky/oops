@@ -94,8 +94,9 @@ internal sealed class Notice : ThemedForm
 
     // ------------------------------------------------------------------ API
 
-    public static void Info(IWin32Window? owner, string title, string message, string? hint = null)
-        => Show(owner, NoticeKind.Info, title, message, hint, null, null);
+    public static void Info(IWin32Window? owner, string title, string message, string? hint = null,
+        string? details = null)
+        => Show(owner, NoticeKind.Info, title, message, hint, details, null);
 
     public static void Warn(IWin32Window? owner, string title, string message, string? hint = null)
         => Show(owner, NoticeKind.Warning, title, message, hint, null, null);

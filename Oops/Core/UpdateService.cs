@@ -216,8 +216,8 @@ public static class UpdateService
     ///
     /// Сверка — не формальность: файл будет ЗАПУЩЕН. Битая докачка или
     /// подменённый по дороге файл должны умереть здесь, а не исполниться.
-    /// Если файла сумм в релизе нет (старые релизы), скачиваем без сверки —
-    /// иначе обновление сломалось бы у всех существующих пользователей.
+    /// Нет суммы — нет и установки: раньше отсутствие SHA256SUMS.txt молча
+    /// пропускало сверку, то есть защита снималась удалением одного файла.
     ///
     /// Имя файла содержит случайный суффикс: путь во временной папке
     /// предсказуем, и локальный вредонос мог бы подложить свой exe на
@@ -228,6 +228,8 @@ public static class UpdateService
     {
         if (string.IsNullOrEmpty(release.InstallerUrl))
             throw new InvalidOperationException(L10n.T("update.err.noInstaller"));
+        if (string.IsNullOrEmpty(release.ChecksumsUrl))
+            throw new InvalidOperationException(L10n.T("update.err.noChecksum"));
 
         var dir = Path.Combine(Path.GetTempPath(), "OopsUpdate");
         Directory.CreateDirectory(dir);
@@ -271,18 +273,11 @@ public static class UpdateService
     /// </summary>
     private static async Task VerifyChecksumAsync(ReleaseInfo release, string path, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(release.ChecksumsUrl)) return;
-
         using var client = CreateClient();
         string sums = await client.GetStringAsync(release.ChecksumsUrl, ct).ConfigureAwait(false);
 
-        // Оригинальное имя файла в релизе — без нашего случайного суффикса.
-        var expected = sums
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(line => line.Split(new[] { ' ' }, 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .Where(parts => parts.Length == 2 && parts[1].EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-            .Select(parts => parts[0])
-            .FirstOrDefault();
+        // Имя файла в релизе — без нашего случайного суффикса.
+        var expected = FindChecksum(sums, Path.GetFileName(new Uri(release.InstallerUrl!).LocalPath));
 
         // Сам список сумм пришёл по тому же каналу, что и файл, поэтому от
         // компрометации GitHub он не защищает — только от битой загрузки и
@@ -302,6 +297,22 @@ public static class UpdateService
             throw new InvalidOperationException(
                 L10n.T("update.err.checksumMismatch"));
         }
+    }
+
+    /// <summary>
+    /// Сумма ИМЕННО этого файла из списка в формате sha256sum («хеш  имя»).
+    /// Раньше бралась первая попавшаяся строка с .exe — чужая, если их две.
+    /// </summary>
+    public static string? FindChecksum(string sums, string fileName)
+    {
+        foreach (var line in sums.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = line.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            // «*» перед именем — отметка двоичного режима у sha256sum.
+            if (parts.Length == 2 && parts[1].TrimStart('*').Equals(fileName, StringComparison.OrdinalIgnoreCase))
+                return parts[0];
+        }
+        return null;
     }
 
     /// <summary>

@@ -140,9 +140,14 @@ selection copies the entire current line.
 `Core/SelectionReader.cs` is the only place that touches the clipboard, and
 only to read: Windows offers no other universal way to learn the selection. The
 fact that a copy happened is detected via `GetClipboardSequenceNumber` (it only
-grows on a real write), and the previous content is restored immediately
-through `ClipboardSafe`, using the formats that exclude it from the Win+V
-history.
+grows on a real write), and the previous content is restored immediately from
+`ClipboardSnapshot`, using the formats that exclude it from the Win+V history.
+The snapshot copies the bytes of every format through Win32, not just the text:
+restoring only text silently destroyed screenshots, copied files and Excel
+ranges. If the snapshot cannot be taken, Ctrl+C is not sent at all. Handles that
+are not plain memory (GDI objects, live OLE pointers) are skipped.
+`TryRead` pumps messages while it waits, so go through `App.ReadSelection`: its
+flag drops a second press that would otherwise run nested inside the first.
 
 ### What NOT to bring back
 
@@ -398,11 +403,18 @@ lands in the wrong window. The conditions it comes back under:
   and the scheduler mode fixes it; seconds mean our own single-file extraction
   is to blame and the scheduler will not help.
 - `Core/Log.cs` — the detailed log in `%AppData%\Oops\logs`, off by default
-  (`AppSettings.VerboseLog`). **Typed text never reaches the log**: keys are
-  written as codes (`VK 0x41`), not as characters. The program sees everything
-  you type, and the only thing that makes it usable is that it keeps none of it;
-  the log cannot be an exception. The file is capped at 8 MB, the last five are
-  kept.
+  (`AppSettings.VerboseLog`). **Typed text never reaches the log, and neither do
+  key codes.** Until 2.4.5 every key was written "as a code, not a character" —
+  but the VK of a letter or digit IS the character, Shift stood next to it, and
+  the log was a readable keylog, passwords included, that the settings asked
+  users to attach to a public issue. `Log.DescribeKey` names only modifiers and
+  F1–F24; everything else is "клавиша" even under Ctrl/Alt, because a stuck
+  modifier is one of the failures the log is turned on for, and AltGr types
+  text. Plain typing is one rate-limited line (`Rarely`): one line per key would
+  give away password length and rhythm. Nothing is logged about keys while
+  disabled or paused. Never add a VK, a character or a buffer's content to a log
+  line. `DeleteOldKeyLogs` removes the old `oops-*.log` files on every start,
+  new ones are `diag-*.log`. The file is capped at 8 MB, the last five are kept.
 - `Core/RivalSwitchers.cs` — another keyboard-layout switcher running alongside
   (Punto Switcher, Caramba and the like). Two programs with low-level keyboard
   hooks get in each other's way silently: shortcuts do not fire, inserted text
@@ -598,8 +610,9 @@ auto-update. Invariants that must not be weakened:
 - the installer and SHA256SUMS.txt URLs are accepted **only from github.com** /
   `*.githubusercontent.com` over HTTPS (`IsTrustedDownloadUrl`);
 - the downloaded exe is **verified by SHA-256** against the release's
-  SHA256SUMS.txt before it runs, and deleted on a mismatch; the file name in
-  Temp carries a random suffix;
+  SHA256SUMS.txt before it runs, and deleted on a mismatch; no sums file, or no
+  line for exactly this file name, means no installation; the file name in Temp
+  carries a random suffix;
 - `Process.Start(url, UseShellExecute)` launches anything, not just a browser
   (file://, UNC) — every URL coming from external data is checked for https.
 
@@ -836,6 +849,20 @@ user block the program from starting forever.
   offering to file a bug.
   The two publishes go to SEPARATE output folders on purpose: one output
   directory would mix a bundled exe with loose assemblies from the other build.
+- **Text is typed only where it was meant for.** The window is taken in
+  `App.OnKeyDown`, at the moment of the press, and passed to every
+  `Sender.SendBackspaces`/`SendUnicode` as `target`; without it the guard would
+  adopt whatever window happens to be active by then. Results that take seconds
+  (translation, dictation) also remember `Place` — the window plus an activity
+  counter bumped by any click or non-hotkey key: inside the same window the
+  caret may already be elsewhere, and erasing would eat somebody else's text.
+  When the place is gone the text is not dropped silently and no window is
+  opened mid-typing: `TextNotInserted` shows a balloon, and a click on it shows
+  the text with a Copy button. Any new feature that types later than the press
+  must do the same.
+- **Whatever makes the voice hotkey deaf must stop the recording**
+  (`App.DiscardVoice`): turning the program off, opening settings, locking the
+  session. Otherwise the microphone stays on with nothing to turn it off.
 - **Detecting "is a text field focused" is NOT a usable guard** — it was
   considered for the case above and rejected. `GetGUIThreadInfo().hwndCaret` is
   empty in Chromium, Electron and anything else that draws its own caret, which

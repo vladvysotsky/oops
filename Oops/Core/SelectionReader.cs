@@ -30,8 +30,10 @@ internal static class SelectionReader
     /// </summary>
     public static string? TryRead()
     {
-        string? previous = null;
-        try { if (Clipboard.ContainsText()) previous = Clipboard.GetText(); } catch { }
+        // Не смогли сохранить прежнее содержимое — не посылаем и Ctrl+C: он бы
+        // его затёр. Лучше промолчать один раз, чем потерять скопированное.
+        var previous = ClipboardSnapshot.Take();
+        if (previous == null) return null;
 
         uint seqBefore = GetClipboardSequenceNumber();
         Sender.SendCtrlKey('C');
@@ -61,15 +63,8 @@ internal static class SelectionReader
 
         // Возвращаем прежнее содержимое. Если счётчик не менялся, буфер обмена
         // не трогали вообще — и не трогаем (иначе затрём скопированную картинку).
-        if (GetClipboardSequenceNumber() != seqBefore)
-        {
-            try
-            {
-                if (previous != null) ClipboardSafe.SetText(previous);
-                else Clipboard.Clear();
-            }
-            catch { }
-        }
+        if (GetClipboardSequenceNumber() != seqBefore && !previous.Restore())
+            Log.Write("прежнее содержимое буфера обмена вернуть не удалось");
 
         return selection;
     }

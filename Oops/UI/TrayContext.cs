@@ -69,7 +69,20 @@ public sealed class TrayContext : ApplicationContext
         };
         BuildMenu();
         _icon.DoubleClick += (_, _) => ShowSettings();
-        _icon.BalloonTipClicked += (_, _) => { if (_pendingRelease != null) OfferUpdate(_pendingRelease); };
+        _icon.BalloonTipClicked += (_, _) =>
+        {
+            var onClick = _balloonClicked;
+            _balloonClicked = null;
+            onClick?.Invoke();
+        };
+
+        // Готовый текст, которому некуда деться: окно сменили, пока он считался.
+        // Окно посреди чужой печати открывать нельзя, поэтому уведомление, а сам
+        // текст — по клику, с кнопкой «Скопировать».
+        _app.TextNotInserted += (_, text) => ShowBalloon(
+            L10n.T("notInserted.title"), L10n.T("notInserted.body"),
+            () => Notice.Info(null, L10n.T("notInserted.title"),
+                L10n.T("notInserted.window"), details: text));
 
         // Хоткей перевода без скачанных моделей обязан сказать об этом, а не
         // промолчать: молчащий хоткей неотличим от сломанной программы — на
@@ -171,6 +184,7 @@ public sealed class TrayContext : ApplicationContext
         _miEnabled.Click += (_, _) =>
         {
             _app.Settings.Enabled = !_app.Settings.Enabled;
+            if (!_app.Settings.Enabled) _app.DiscardVoice();
             _app.Settings.Save();
             RefreshEnabledState();
         };
@@ -266,6 +280,8 @@ public sealed class TrayContext : ApplicationContext
         // Хоткеи на время настроек выключаем: иначе диалог записи невозможно
         // использовать — нажатие текущего хоткея перехватил бы хук.
         _app.HotkeysSuspended = true;
+        // Хоткей диктовки тоже молчит, остановить её было бы нечем.
+        _app.DiscardVoice();
         try
         {
             using var form = new SettingsForm(_app.Settings,
@@ -354,10 +370,8 @@ public sealed class TrayContext : ApplicationContext
 
         if (_announcedVersion == release.Version) return;
         _announcedVersion = release.Version;
-        _icon.ShowBalloonTip(10_000,
-            L10n.T("update.available.title", release.Version.ToString(3)),
-            L10n.T("update.available.body"),
-            ToolTipIcon.Info);
+        ShowBalloon(L10n.T("update.available.title", release.Version.ToString(3)),
+            L10n.T("update.available.body"), () => OfferUpdate(release));
     }
 
     private void OfferUpdate(ReleaseInfo release)
@@ -366,6 +380,18 @@ public sealed class TrayContext : ApplicationContext
         // OK — инсталлятор запущен, и ему надо освободить файлы.
         if (dlg.ShowDialog() == DialogResult.OK) ExitThread();
     }
+
+    /// <summary>
+    /// Уведомление и то, что сделает клик по нему. Событие клика у иконки одно
+    /// на все уведомления, поэтому действие запоминаем вместе с показом.
+    /// </summary>
+    private void ShowBalloon(string title, string body, Action onClick)
+    {
+        _balloonClicked = onClick;
+        _icon.ShowBalloonTip(10_000, title, body, ToolTipIcon.Info);
+    }
+
+    private Action? _balloonClicked;
 
     /// <summary>
     /// Подсказка у иконки, когда ничего не пишется: о найденном обновлении она
@@ -518,6 +544,9 @@ public sealed class TrayContext : ApplicationContext
 
             // Сам человек спросил — показываем сразу. Фоновая проверка окно
             // не открывает: она сообщает и ждёт (см. AnnounceUpdate).
+            // Релиз без установщика или суммы ещё выкладывается: подождём
+            // следующей проверки, поставить его всё равно нельзя.
+            if (silent && (release.InstallerUrl == null || release.ChecksumsUrl == null)) return;
             if (silent) AnnounceUpdate(release);
             else OfferUpdate(release);
         }

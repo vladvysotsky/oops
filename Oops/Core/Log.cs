@@ -5,12 +5,12 @@ namespace Oops.Core;
 /// <summary>
 /// Подробный лог — только для разбора «программа вдруг перестала работать».
 ///
-/// **Набранный текст в лог НЕ ПОПАДАЕТ НИКОГДА.** Клавиши пишутся кодами
-/// (VK 0x41), а не символами: этого хватает, чтобы понять, доходит ли до нас
-/// сочетание, и при этом лог не превращается в запись всего, что человек
-/// печатал. Программа видит весь ввод — единственное, что делает её пригодной
-/// к использованию, это то, что она его никуда не девает, и лог исключением
-/// быть не может.
+/// **Набранный текст в лог НЕ ПОПАДАЕТ НИКОГДА — и коды клавиш тоже.** До 2.4.5
+/// сюда писался код каждой клавиши, «без символов». Но код буквы и цифры и
+/// ЕСТЬ символ (VK 0x41 — это «A»), Shift стоял рядом, и по такому логу
+/// читалось всё набранное, включая пароли, — а настройки просили приложить его
+/// к публичному сообщению о проблеме. Теперь по коду пишутся только
+/// модификаторы и F-клавиши, любая другая — словом «клавиша».
 ///
 /// По умолчанию выключен. Включается в настройках, пишется в
 /// %AppData%\Oops\logs, старые файлы удаляются.
@@ -51,7 +51,7 @@ public static class Log
                 System.IO.Directory.CreateDirectory(Directory);
                 Cleanup();
                 _path = Path.Combine(Directory,
-                    $"oops-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+                    $"diag-{DateTime.Now:yyyyMMdd-HHmmss}.log");
                 _writer = new StreamWriter(_path, append: true, Encoding.UTF8) { AutoFlush = true };
                 Enabled = true;
             }
@@ -104,18 +104,85 @@ public static class Log
     }
 
     /// <summary>
-    /// Клавиша — КОДОМ, без символа. Отдельный метод, чтобы «залогировать
-    /// нажатие» нельзя было сделать иначе.
+    /// Нажатие. Строка на клавишу пишется, только когда в ней есть модификатор
+    /// или F-клавиша. Обычный набор — одной строкой раз в несколько секунд:
+    /// по отдельным строкам были бы видны длина пароля и ритм печати, а для
+    /// разбора довольно знать, что клавиши до программы доходят.
     /// </summary>
-    public static void Key(string what, int vk, bool ctrl, bool alt, bool shift, bool win, bool repeat)
+    public static void Key(int vk, bool ctrl, bool alt, bool shift, bool win, bool repeat)
     {
         if (!Enabled) return;
-        var mods = new StringBuilder();
-        if (ctrl) mods.Append("Ctrl+");
-        if (alt) mods.Append("Alt+");
-        if (shift) mods.Append("Shift+");
-        if (win) mods.Append("Win+");
-        Write($"{what}: {mods}VK 0x{vk:X2}{(repeat ? " (автоповтор)" : "")}");
+        var line = DescribeKey(vk, ctrl, alt, shift, win);
+        if (line == null) Rarely("клавиши доходят, идёт набор");
+        else Write("нажатие: " + line + (repeat ? " (автоповтор)" : ""));
+    }
+
+    /// <summary>
+    /// Что можно написать о нажатии, или null, если это обычный набор.
+    ///
+    /// Код самой клавиши не раскрывается даже под Ctrl и Alt. Залипший
+    /// модификатор — одна из поломок, ради которых лог и включают, и тогда
+    /// «Ctrl+клавиша» — это на самом деле набираемый текст; а Ctrl+Alt (AltGr)
+    /// и Alt с цифрами печатают символы и без всяких поломок.
+    /// </summary>
+    public static string? DescribeKey(int vk, bool ctrl, bool alt, bool shift, bool win)
+    {
+        // Shift сам по себе — это заглавная буква, то есть тот же набор.
+        bool shiftKey = vk is 0x10 or 0xA0 or 0xA1;
+        bool named = IsNamed(vk) && !(shiftKey && !ctrl && !alt && !win);
+        if (!named && !ctrl && !alt && !win) return null;
+
+        var line = new StringBuilder();
+        if (ctrl) line.Append("Ctrl+");
+        if (alt) line.Append("Alt+");
+        if (shift) line.Append("Shift+");
+        if (win) line.Append("Win+");
+        return line.Append(KeyName(vk)).ToString();
+    }
+
+    /// <summary>Код — только для клавиш, которые ничего не печатают.</summary>
+    public static string KeyName(int vk) => IsNamed(vk) ? $"VK 0x{vk:X2}" : "клавиша";
+
+    /// <summary>Модификаторы и F1–F24.</summary>
+    private static bool IsNamed(int vk) =>
+        vk is >= 0x10 and <= 0x12 or >= 0xA0 and <= 0xA5 or 0x5B or 0x5C
+           or >= 0x70 and <= 0x87;
+
+    /// <summary>
+    /// То, что повторяется на каждое нажатие, — не чаще раза в десять секунд.
+    /// </summary>
+    public static void Rarely(string message)
+    {
+        if (!Enabled) return;
+        lock (Gate)
+        {
+            var now = DateTime.UtcNow;
+            if (message == _rareMessage && now - _rareUtc < TimeSpan.FromSeconds(10)) return;
+            _rareMessage = message;
+            _rareUtc = now;
+        }
+        Write(message);
+    }
+
+    private static string? _rareMessage;
+    private static DateTime _rareUtc;
+
+    /// <summary>
+    /// Удаляет логи версий до 2.4.5: по ним читается набранный текст. Вызывается
+    /// при каждом старте, даже если лог выключен, — файлы остались у тех, кто
+    /// включал его раньше, а старую сборку могли запустить и после обновления.
+    /// </summary>
+    public static void DeleteOldKeyLogs() => DeleteOldKeyLogs(Directory);
+
+    public static void DeleteOldKeyLogs(string directory)
+    {
+        try
+        {
+            if (!System.IO.Directory.Exists(directory)) return;
+            foreach (var file in System.IO.Directory.GetFiles(directory, "oops-*.log"))
+                try { File.Delete(file); } catch { }
+        }
+        catch { }
     }
 
     private static string Stamp() => DateTime.Now.ToString("HH:mm:ss.fff") + "  ";
@@ -126,7 +193,7 @@ public static class Log
         try
         {
             var files = new DirectoryInfo(Directory)
-                .GetFiles("oops-*.log")
+                .GetFiles("diag-*.log")
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .Skip(KeepFiles - 1);
             foreach (var file in files) file.Delete();

@@ -202,14 +202,24 @@ public static class Sender
     /// хук по LowLevelHooksTimeout). GetForegroundWindow и GetAsyncKeyState
     /// очереди сообщений не требуют.
     /// </summary>
-    private static void ArmGuard()
+    /// <param name="target">
+    /// Окно, для которого текст предназначен. Ноль — «какое активно сейчас».
+    /// Знать его обязан вызывающий: между нажатием хоткея и печатью проходит
+    /// время, и активным к этому моменту может быть уже чужое окно.
+    /// </param>
+    /// <returns>false — активно не то окно, печатать нельзя.</returns>
+    private static bool ArmGuard(IntPtr target)
     {
-        _target = GetForegroundWindow();
+        var active = GetForegroundWindow();
+        _target = target == IntPtr.Zero ? active : target;
         // Исходное состояние кнопок мыши запоминаем, чтобы прерываться на
         // НАЖАТИИ, а не на удержании: человек мог выделить текст мышью и нажать
         // хоткей, не отпустив кнопку.
         _mouseWasDown = MouseDown();
         LastSentCount = 0;
+        if (active == _target) return true;
+        Log.Write("печать отменена: активно другое окно");
+        return false;
     }
 
     private static bool MouseDown() =>
@@ -279,13 +289,13 @@ public static class Sender
     /// Ctrl+Backspace (удаление слова целиком). Одноразовой очистки перед циклом
     /// не хватает — зажатая клавиша возвращает состояние обратно.
     /// </summary>
-    public static bool SendBackspaces(int count)
+    public static bool SendBackspaces(int count, IntPtr target = default)
     {
         if (count <= 0) return true;
 
         int chunk = Math.Max(1, ChunkSize);
         int sz = Marshal.SizeOf<INPUT>();
-        ArmGuard();
+        if (!ArmGuard(target)) return false;
 
         for (int sent = 0; sent < count; sent += chunk)
         {
@@ -338,14 +348,14 @@ public static class Sender
     /// поэтому со стороны это выглядело как «стёрло и ничего не написало» или,
     /// на пустом буфере, как полное отсутствие реакции.
     /// </summary>
-    public static bool SendUnicode(string text)
+    public static bool SendUnicode(string text, IntPtr target = default)
     {
         if (string.IsNullOrEmpty(text)) return true;
         text = text.Replace("\r\n", "\r").Replace('\n', '\r');
 
         int sz = Marshal.SizeOf<INPUT>();
         int chunk = Math.Max(1, ChunkSize);
-        ArmGuard();
+        if (!ArmGuard(target)) return false;
 
         for (int start = 0; start < text.Length; )
         {
