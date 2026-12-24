@@ -46,6 +46,14 @@ jobs:
           "numeric=$numeric"    >> $env:GITHUB_OUTPUT
           Write-Host "Версия: $v (числовая $numeric)"
 
+      # Сразу, а не после установщика: забытый секрет виден за секунды.
+      - name: Check the signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: tools\sign-checksums.ps1 -CheckOnly
+
       - name: Test
         run: dotnet test --configuration Release
 
@@ -114,6 +122,15 @@ jobs:
             Set-Content dist\SHA256SUMS.txt -Encoding ascii
           Get-Content dist\SHA256SUMS.txt
 
+      # Программа ставит обновление, только если этот файл подписан ключом,
+      # открытая половина которого вшита в неё.
+      - name: Sign the checksums
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: tools\sign-checksums.ps1 dist\SHA256SUMS.txt
+
       # Артефакт — только для ручного запуска без тега: там релиза нет, и это
       # единственный способ забрать собранное. Для тега те же файлы уже лежат в
       # релизе, а копия в артефактах (~125 МБ на версию, 90 дней по умолчанию)
@@ -152,6 +169,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           name: oops ${{ steps.ver.outputs.version }}
           # body_path идёт ПЕРЕД автогенерацией: action дописывает
           # сгенерированный список изменений после нашего текста.
@@ -161,3 +179,4 @@ jobs:
             dist/*.exe
             dist/*.zip
             dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sig

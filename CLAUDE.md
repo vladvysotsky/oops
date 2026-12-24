@@ -616,6 +616,22 @@ auto-update. Invariants that must not be weakened:
   SHA256SUMS.txt before it runs, and deleted on a mismatch; no sums file, or no
   line for exactly this file name, means no installation; the file name in Temp
   carries a random suffix;
+- **SHA256SUMS.txt must be signed** (`Core/UpdateSignature.cs`, ECDSA P-256,
+  `SHA256SUMS.txt.sig`), and the signature is checked before the installer is
+  downloaded. The public key is `Oops/Resources/update-key*.pem`, built into the
+  exe; the private one is the repository secret `UPDATE_SIGNING_KEY`, plus the
+  author's password manager. No key, no signature or a mismatch means no
+  installation. The installer's file name must carry the release's own version
+  (`IsInstallerOf`), or an old, genuinely signed installer could be passed off
+  as a new one. **What this does not cover, by the author's decision to keep the
+  key on GitHub:** whoever can push a tag and run the workflow gets a valid
+  signature.
+  Never replace the public key in one step — installed copies trust only the
+  one they carry and would refuse every update for good. Rotation takes two
+  releases, see `tools/new-update-key.ps1`. Copies that skipped the transitional
+  release know only the old key, so later releases should carry both signatures:
+  `Verify` accepts several, one per line, but `sign-checksums.ps1` writes one for
+  now;
 - `Process.Start(url, UseShellExecute)` launches anything, not just a browser
   (file://, UNC) — every URL coming from external data is checked for https.
 

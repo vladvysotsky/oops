@@ -9,7 +9,7 @@
     <AssemblyName>oops</AssemblyName>
     <RootNamespace>Oops</RootNamespace>
     <!-- Значение для локальных сборок. В релизах CI подставляет версию из тега. -->
-    <Version>2.4.5</Version>
+    <Version>2.4.6</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Resources\icon.ico</ApplicationIcon>
@@ -50,6 +50,8 @@
          оставалась системная заглушка. ApplicationIcon выше — это иконка самого
          exe в проводнике, она берётся из того же файла на этапе сборки. -->
     <EmbeddedResource Include="Resources\icon.ico" />
+    <!-- Открытые ключи подписи обновлений; при смене ключа их два. -->
+    <EmbeddedResource Include="Resources\update-key*.pem" />
     <!-- Строки интерфейса. Именно встроенными ресурсами, а не .resx с
          сателлитными сборками: при PublishSingleFile сателлиты не попадают
          внутрь exe, а раскладываются в подпапки культур рядом — портативный
