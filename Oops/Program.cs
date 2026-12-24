@@ -46,6 +46,7 @@ internal static class Program
         var settings = AppSettings.Load();
         // Лог включаем ДО всего остального: разбирать «не запускается» по логу,
         // который начинается после запуска, бессмысленно.
+        Log.DeleteOldKeyLogs();
         if (settings.VerboseLog) Log.Start();
         L10n.Init(settings.Language);
         Theme.Init(settings.Theme);

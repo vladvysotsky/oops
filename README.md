@@ -120,7 +120,9 @@ Corrected text is typed through keyboard emulation and never reaches the
 clipboard, so your `Win` + `V` history is not polluted.
 
 The clipboard is read only to learn the current selection: Windows offers no
-other universal way. The previous content is restored immediately.
+other universal way. The previous content — images, files and tables included —
+is restored immediately. The selected text does pass through the clipboard for
+a moment, so a clipboard manager may notice it.
 
 ## 📦 Installation
 
@@ -170,8 +172,10 @@ program and whether it matched. That immediately separates "Windows kept the
 combination for itself" from "the program did not recognise it".
 
 Right below it is **DIAGNOSTICS**: a detailed log for the case where the program
-stops responding after a while. Keys are written as codes, not as characters —
-what you type never reaches the log.
+stops responding after a while. Only Ctrl, Alt, Shift, Win and the F keys are
+recorded; about other keys it only says that they reach the program, so what
+you type cannot be read from the log. Versions before 2.4.5 did record the code of every key — do
+not share log files made by them.
 
 ## 🔨 Building from source
 

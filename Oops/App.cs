@@ -88,6 +88,52 @@ public sealed class App : IDisposable
         Log.Write("пауза снята");
     }
 
+    /// <summary>
+    /// Место, куда предназначен текст: окно и счётчик действий человека.
+    ///
+    /// Перевод и диктовка считаются секундами, и за это время человек успевает
+    /// переключиться в чат или кликнуть в другое поле. Раньше результат
+    /// печатался туда, где курсор оказался к концу, — вместе со стиранием, то
+    /// есть чужой текст ещё и удалялся.
+    /// </summary>
+    private readonly record struct Place(IntPtr Window, int Activity);
+
+    /// <summary>
+    /// Растёт на каждой клавише (кроме модификаторов и наших хоткеев) и клике:
+    /// после них каретка уже может стоять в другом месте того же окна.
+    /// </summary>
+    private int _activity;
+
+    private void NoteActivity() => Interlocked.Increment(ref _activity);
+
+    private Place Here() => new(GetForegroundWindow(), Volatile.Read(ref _activity));
+
+    /// <summary>
+    /// Готовый текст не напечатан: место, куда он предназначался, больше не
+    /// активно. Текст отдаём наружу — потерять продиктованное или
+    /// переведённое молча не лучше, чем напечатать не туда.
+    /// </summary>
+    public event EventHandler<string>? TextNotInserted;
+
+    /// <summary>
+    /// Идёт чтение выделения. Внутри оно качает сообщения, и второе быстрое
+    /// нажатие выполнялось бы посреди первого: текст печатался дважды, а в
+    /// худшем случае печаталось прежнее содержимое буфера обмена.
+    /// volatile — смотрит и поток ввода, решая, раскрывать ли сниппет.
+    /// </summary>
+    private volatile bool _readingSelection;
+
+    private string? ReadSelection(IntPtr window)
+    {
+        if (_readingSelection) return null;
+        _readingSelection = true;
+        try { return SelectionReader.TryRead(() => StillActive(window)); }
+        finally { _readingSelection = false; }
+    }
+
+    /// <summary>Когда закончилось последнее преобразование выделения, UTC.</summary>
+    private DateTime _selectionDoneUtc;
+
     private readonly TypingBuffer _buffer = new();
     private readonly ScopeEditor _scope = new();
     private readonly LayoutTracker _layoutTracker = new();
@@ -134,6 +180,18 @@ public sealed class App : IDisposable
     private readonly System.Windows.Forms.Timer _voiceTick = new() { Interval = 1000 };
     private bool _partialBusy;
     private string _voiceTyped = string.Empty;
+
+    /// <summary>Куда идёт текущая диктовка.</summary>
+    private Place _voicePlace;
+
+    /// <summary>
+    /// Напечатанное начало фразы больше не под кареткой: человек переключился
+    /// или кликнул. До конца этой диктовки ничего не стираем и не печатаем.
+    /// </summary>
+    private bool _voiceDetached;
+
+    /// <summary>Номер диктовки: промежуточный проход прошлой к новой не относится.</summary>
+    private int _voiceSession;
     private CancellationTokenSource? _voiceCts;
 
     /// <summary>Меньше секунды звука распознавать бессмысленно — только шум.</summary>
@@ -206,12 +264,14 @@ public sealed class App : IDisposable
         _voiceTick.Tick += OnVoiceTick;
 
         _kbHook.KeyDown += OnKeyDown;
-        _mouseHook.Clicked += (_, _) => ResetAll();
+        _mouseHook.Clicked += (_, _) => { NoteActivity(); ResetAll(); };
         _fgWatcher.ForegroundChanged += (_, _) =>
         {
             ResetAll();
             _layoutTracker.Reset();
         };
+
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
 
         _kbHook.Install();
         _mouseHook.Install();
@@ -246,7 +306,7 @@ public sealed class App : IDisposable
         var stuck = _kbHook.DropStuckKeys(TimeSpan.FromMinutes(1));
         if (stuck.Count > 0)
             Log.Write("сброшены залипшие клавиши: "
-                      + string.Join(", ", stuck.Select(v => $"VK 0x{v:X2}")));
+                      + string.Join(", ", stuck.Select(v => Log.KeyName((int)v))));
 
         if (_kbHook.AnyKeyDown || _translating || _transcribing || _recorder.IsRecording) return;
 
@@ -264,6 +324,18 @@ public sealed class App : IDisposable
         }
     }
 
+    /// <summary>
+    /// Компьютер заблокировали — микрофон выключаем: остановить запись с экрана
+    /// блокировки нечем. Событие приходит в своём потоке.
+    /// </summary>
+    private void OnSessionSwitch(object sender, Microsoft.Win32.SessionSwitchEventArgs e)
+    {
+        if (e.Reason is Microsoft.Win32.SessionSwitchReason.SessionLock
+            or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect
+            or Microsoft.Win32.SessionSwitchReason.RemoteDisconnect)
+            _uiContext.Post(_ => EndVoice(), null);
+    }
+
     private void ResetAll()
     {
         _buffer.Clear();
@@ -279,17 +351,17 @@ public sealed class App : IDisposable
     /// </summary>
     private void OnKeyDown(object? sender, KeyboardHook.KeyEvent e)
     {
-        // Клавиша пишется КОДОМ, без символа: этого хватает, чтобы понять,
-        // доходит ли сочетание, и лог не становится записью всего ввода.
-        Log.Key("нажатие", (int)e.VirtualKey, e.Ctrl, e.Alt, e.Shift, e.Win, e.IsRepeat);
-
         if (!Settings.Enabled || HotkeysSuspended || IsPaused)
         {
-            Log.Write(!Settings.Enabled ? "  пропущено: выключено"
-                : IsPaused ? "  пропущено: пауза"
-                : "  пропущено: открыты настройки");
+            // Выключенная программа за клавишами не следит — и не пишет их.
+            Log.Rarely(!Settings.Enabled ? "нажатия пропускаются: выключено"
+                : IsPaused ? "нажатия пропускаются: пауза"
+                : "нажатия пропускаются: открыты настройки");
+            if (CanMoveCaret(e.VirtualKey)) NoteActivity();
             return;
         }
+
+        Log.Key((int)e.VirtualKey, e.Ctrl, e.Alt, e.Shift, e.Win, e.IsRepeat);
 
         // Пользователь сам сменил раскладку (Alt+Shift, Win+Space) — дальнейшие
         // нажатия дают другие буквы, наша лента больше не соответствует экрану.
@@ -303,6 +375,10 @@ public sealed class App : IDisposable
         // собственную задержку, иначе на длинных словах область перестаёт расти.
         var pressedAtUtc = DateTime.UtcNow;
 
+        // Окно — тоже здесь: хоткей относится к тому, что было на экране в
+        // момент нажатия, а не к тому, куда человек переключился, пока мы ждали.
+        var window = GetForegroundWindow();
+
         if (Settings.ConvertHotkey.Matches(e.VirtualKey, e.Ctrl, e.Shift, e.Alt, e.Win))
         {
             e.Handled = true;
@@ -312,7 +388,7 @@ public sealed class App : IDisposable
             // Пока Alt ещё зажат — гасим активацию строки меню, иначе уедет фокус.
             Sender.CancelMenuActivation();
             Log.Write("  совпало: раскладка");
-            _uiContext.Post(_ => RunStep(layout: true, pressedAtUtc), null);
+            _uiContext.Post(_ => RunStep(layout: true, pressedAtUtc, window), null);
             return;
         }
 
@@ -322,7 +398,7 @@ public sealed class App : IDisposable
             if (e.IsRepeat) return;
             Sender.CancelMenuActivation();
             Log.Write("  совпало: регистр");
-            _uiContext.Post(_ => RunStep(layout: false, pressedAtUtc), null);
+            _uiContext.Post(_ => RunStep(layout: false, pressedAtUtc, window), null);
             return;
         }
 
@@ -332,7 +408,7 @@ public sealed class App : IDisposable
             if (e.IsRepeat) return;
             Sender.CancelMenuActivation();
             Log.Write("  совпало: перевод");
-            _uiContext.Post(_ => RunTranslate(), null);
+            _uiContext.Post(_ => RunTranslate(window), null);
             return;
         }
 
@@ -342,7 +418,7 @@ public sealed class App : IDisposable
             if (e.IsRepeat) return;
             Sender.CancelMenuActivation();
             Log.Write("  совпало: голосовой ввод");
-            _uiContext.Post(_ => ToggleVoice(), null);
+            _uiContext.Post(_ => ToggleVoice(window), null);
             return;
         }
 
@@ -352,7 +428,7 @@ public sealed class App : IDisposable
             if (e.IsRepeat) return;
             Sender.CancelMenuActivation();
             Log.Write("  совпало: замена");
-            _uiContext.Post(_ => RunReplace(), null);
+            _uiContext.Post(_ => RunReplace(window), null);
             return;
         }
 
@@ -362,9 +438,12 @@ public sealed class App : IDisposable
             if (e.IsRepeat) return;
             Sender.CancelMenuActivation();
             Log.Write("  совпало: список сниппетов");
-            _uiContext.Post(_ => RunSnippetPicker(), null);
+            _uiContext.Post(_ => RunSnippetPicker(window), null);
             return;
         }
+
+        // Не хоткей и не модификатор — человек что-то делает в окне сам.
+        if (CanMoveCaret(e.VirtualKey)) NoteActivity();
 
         // Любое сочетание с Ctrl или Alt — это команда приложению (Ctrl+A, Ctrl+Z,
         // Ctrl+V, Ctrl+X…), она может изменить текст как угодно, и наша лента
@@ -383,7 +462,7 @@ public sealed class App : IDisposable
 
         // Пробел после сокращения — раскрыть сниппет. Win+Space — системная
         // смена раскладки, её не трогаем.
-        if (e.VirtualKey == Keys.Space && !e.Win && !e.IsRepeat && TryExpandSnippet())
+        if (e.VirtualKey == Keys.Space && !e.Win && !e.IsRepeat && TryExpandSnippet(window))
         {
             e.Handled = true;
             return;
@@ -420,6 +499,11 @@ public sealed class App : IDisposable
         }
     }
 
+    /// <summary>Громкость, плеер и CapsLock текста и каретки не трогают.</summary>
+    private static bool CanMoveCaret(Keys k) =>
+        !IsModifierKey(k) && k is not (Keys.CapsLock or Keys.NumLock or Keys.Scroll or Keys.PrintScreen
+            or >= Keys.VolumeMute and <= Keys.SelectMedia);
+
     private static bool IsModifierKey(Keys k) =>
         k is Keys.ControlKey or Keys.LControlKey or Keys.RControlKey
           or Keys.ShiftKey or Keys.LShiftKey or Keys.RShiftKey
@@ -440,10 +524,10 @@ public sealed class App : IDisposable
     /// Поток ввода: не сокращение ли последнее слово. Если да — пробел глотаем,
     /// а стирание и печать отдаём UI-потоку.
     /// </summary>
-    private bool TryExpandSnippet()
+    private bool TryExpandSnippet(IntPtr window)
     {
         var matcher = _snippets;
-        if (matcher.IsEmpty || SnippetsSuspended) return false;
+        if (matcher.IsEmpty || SnippetsSuspended || _readingSelection) return false;
 
         var buffer = _buffer.Snapshot();
         var word = SnippetMatcher.LastWord(buffer);
@@ -452,7 +536,7 @@ public sealed class App : IDisposable
         // В лог — только факт, без сокращения и без текста: и то и другое
         // набрано человеком.
         Log.Write("сниппет раскрыт");
-        _uiContext.Post(_ => ApplySnippet(buffer, word.Length, text), null);
+        _uiContext.Post(_ => ApplySnippet(buffer, word.Length, text, window), null);
         return true;
     }
 
@@ -465,17 +549,17 @@ public sealed class App : IDisposable
     /// раскрытие отменяется и печатается только сам пробел: потерять сниппет не
     /// страшно, испортить текст — страшно.
     /// </summary>
-    private void ApplySnippet(string bufferAtMatch, int triggerLength, string text)
+    private void ApplySnippet(string bufferAtMatch, int triggerLength, string text, IntPtr window)
     {
         if (_buffer.Snapshot() != bufferAtMatch)
         {
-            Sender.SendUnicode(" ");
+            Sender.SendUnicode(" ", window);
             ResetAll();
             return;
         }
 
-        if (Sender.SendBackspaces(triggerLength))
-            Sender.SendUnicode(text + " ");
+        if (Sender.SendBackspaces(triggerLength, window))
+            Sender.SendUnicode(text + " ", window);
 
         // Напечатали не то, что вели в ленте, — она больше не отражает экран.
         ResetAll();
@@ -517,8 +601,10 @@ public sealed class App : IDisposable
                   + $" ↔ {LayoutConverter.Pair.Second.Language} {LayoutConverter.Pair.Second.Id}");
     }
 
-    private void RunStep(bool layout, DateTime pressedAtUtc)
+    private void RunStep(bool layout, DateTime pressedAtUtc, IntPtr window)
     {
+        if (_readingSelection) return;
+        NoteActivity();     // мы сейчас перепишем текст под идущим переводом или диктовкой
         if (layout) RefreshLayoutPair();
 
         // Ждём, пока пользователь отпустит модификаторы хоткея: иначе зажатый Ctrl
@@ -535,8 +621,23 @@ public sealed class App : IDisposable
         // Порядок важен ещё и потому, что в новом Notepad (UWP) Ctrl+C без выделения
         // копирует всю текущую строку — проба выделения при непустой ленте
         // приняла бы эту строку за выделение и переписала бы её целиком.
-        if (_buffer.Length > 0) ConvertBufferScope(layout, pressedAtUtc);
-        else TryConvertSelection(layout);
+        if (!StillActive(window)) { ResetAll(); return; }
+        if (_buffer.Length > 0) { ConvertBufferScope(layout, pressedAtUtc, window); return; }
+
+        // Нажатие, сделанное, пока печаталось предыдущее преобразование
+        // выделения, лишнее: выделения уже нет, а многие редакторы на Ctrl+C
+        // без выделения отдают всю строку, и она напечаталась бы второй раз.
+        if (pressedAtUtc <= _selectionDoneUtc) return;
+        TryConvertSelection(layout, window);
+        _selectionDoneUtc = DateTime.UtcNow;
+    }
+
+    /// <summary>Активно ли ещё окно, в котором нажали хоткей.</summary>
+    private static bool StillActive(IntPtr window)
+    {
+        if (window == IntPtr.Zero || GetForegroundWindow() == window) return true;
+        Log.Write("отменено: после нажатия сменилось окно");
+        return false;
     }
 
     /// <summary>
@@ -557,9 +658,9 @@ public sealed class App : IDisposable
     /// </summary>
     public const int MaxSelectionLength = 2000;
 
-    private bool TryConvertSelection(bool layout)
+    private bool TryConvertSelection(bool layout, IntPtr window)
     {
-        var selection = SelectionReader.TryRead();
+        var selection = ReadSelection(window);
         if (string.IsNullOrEmpty(selection)) return false;
 
         if (selection.Length > MaxSelectionLength)
@@ -579,8 +680,7 @@ public sealed class App : IDisposable
 
         if (converted != selection)
         {
-            Sender.SendUnicode(converted);
-            SwitchSystemLayout(target);
+            if (Sender.SendUnicode(converted, window)) SwitchSystemLayout(target);
         }
 
         // Мы переписали не то, что вели в ленте — она больше не отражает экран.
@@ -589,7 +689,7 @@ public sealed class App : IDisposable
     }
 
     /// <summary>Шаг расширяющейся области по набранному тексту.</summary>
-    private void ConvertBufferScope(bool layout, DateTime pressedAtUtc)
+    private void ConvertBufferScope(bool layout, DateTime pressedAtUtc, IntPtr window)
     {
         var text = _buffer.Snapshot();
         if (text.Length == 0) return;
@@ -602,8 +702,8 @@ public sealed class App : IDisposable
 
         // Если стирание прервали, печатать НЕЛЬЗЯ: стёрта только часть, и текст
         // лёг бы поверх остатка. Лента после этого экрану не соответствует.
-        if (!Sender.SendBackspaces(edit.EraseCount)) { ResetAll(); return; }
-        if (!Sender.SendUnicode(edit.Text)) { ResetAll(); return; }
+        if (!Sender.SendBackspaces(edit.EraseCount, window)) { ResetAll(); return; }
+        if (!Sender.SendUnicode(edit.Text, window)) { ResetAll(); return; }
 
         SwitchSystemLayout(edit.SwitchTo);
 
@@ -624,21 +724,26 @@ public sealed class App : IDisposable
     /// миллисекунд, а держать столько UI-поток нельзя — на нём же висит
     /// обработчик хука, и Windows снимает хук по таймауту.
     /// </summary>
-    private void RunTranslate()
+    private void RunTranslate(IntPtr window)
     {
         // Второе нажатие, пока идёт перевод, ничего не ускорит, а вот напечатать
         // результат дважды поверх самого себя вполне может.
-        if (_translating) return;
+        if (_translating || _readingSelection) return;
 
         Sender.WaitForModifiersReleased();
         Sender.ReleaseHotkeyModifiers();
+        if (!StillActive(window)) return;
 
-        var source = _buffer.Length > 0 ? _buffer.Snapshot() : SelectionReader.TryRead();
+        // Место запоминаем ДО чтения ленты: всё, что человек сделает после,
+        // значит, что переведённый кусок уже не там, где был.
+        var place = Here();
+        var typed = _buffer.Snapshot();
+        var source = typed.Length > 0 ? typed : ReadSelection(window);
         if (string.IsNullOrWhiteSpace(source)) return;
 
         // Стираем ровно столько, сколько сами вели в ленте. Выделение стирать не
         // надо: оно ещё активно, и ввод перетирает его сам.
-        int erase = _buffer.Length > 0 ? source.Length : 0;
+        int erase = typed.Length;
 
         if (!Translator.IsReady)
         {
@@ -667,8 +772,11 @@ public sealed class App : IDisposable
                 if (result == text) return;
 
                 Sender.WaitForModifiersReleased();
-                if (erase > 0 && !Sender.SendBackspaces(erase)) { ResetAll(); return; }
-                Sender.SendUnicode(result!);
+                if (Here() != place
+                    || !Sender.SendBackspaces(erase, place.Window)
+                    || !Sender.SendUnicode(result!, place.Window))
+                    TextNotInserted?.Invoke(this, result!);
+                NoteActivity();     // каретка сдвинулась — идущей диктовке это важно
 
                 // Напечатали не то, что вели в ленте, — она больше не отражает экран.
                 ResetAll();
@@ -684,9 +792,10 @@ public sealed class App : IDisposable
     /// три клавиши, невозможно физически, а хук к тому же не отличает удержание
     /// от автоповтора без отдельного учёта.
     /// </summary>
-    private void ToggleVoice()
+    private void ToggleVoice(IntPtr window)
     {
-        if (_recorder.IsRecording) { StopVoice(); return; }
+        if (_readingSelection) return;
+        if (_recorder.IsRecording) { StopVoice(window); return; }
         if (_transcribing) return;
 
         if (!VoiceInput.IsReady)
@@ -701,6 +810,9 @@ public sealed class App : IDisposable
         try
         {
             _voiceTyped = string.Empty;
+            _voiceDetached = false;
+            _voiceSession++;
+            _voicePlace = Here();
             _voiceCts = new CancellationTokenSource();
             _recorder.Start();
             VoiceRecordingChanged?.Invoke(this, true);
@@ -718,19 +830,35 @@ public sealed class App : IDisposable
     /// </summary>
     private async void OnVoiceTick(object? sender, EventArgs e)
     {
-        if (_partialBusy || !_recorder.IsRecording) return;
+        if (!_recorder.IsRecording) return;
+
+        // Уже напечатали начало фразы, а человек ушёл в другое окно или поле.
+        // Дальше диктовать некуда — заканчиваем сразу, а не через минуту.
+        if (_voiceTyped.Length > 0 && Here() != _voicePlace)
+        {
+            _voiceDetached = true;
+            StopVoice();
+            return;
+        }
+        if (_partialBusy) return;
 
         var wav = _recorder.Snapshot();
         if (wav == null || wav.Length < MinVoiceBytes) return;
 
         _partialBusy = true;
+        int session = _voiceSession;
         try
         {
             var token = _voiceCts?.Token ?? CancellationToken.None;
             var text = await Task.Run(() => VoiceInput.TranscribeAsync(wav, token));
             // Пока считали, запись могли остановить — тогда последнее слово за
             // финальным проходом, а не за этим.
-            if (_recorder.IsRecording) ApplyVoiceText(text);
+            if (_recorder.IsRecording && session == _voiceSession && !ApplyVoiceText(text))
+            {
+                // Прервали печать: клик, Esc, другое окно.
+                _voiceDetached = true;
+                StopVoice();
+            }
         }
         catch
         {
@@ -745,35 +873,91 @@ public sealed class App : IDisposable
     /// <summary>
     /// Приводит напечатанное к новой расшифровке: общее начало не трогаем,
     /// расходящийся хвост стираем и печатаем заново. Стираем ровно столько,
-    /// сколько напечатали сами, — чужой текст в поле не страдает.
+    /// сколько напечатали сами, и только пока каретка стоит там же, — чужой
+    /// текст в поле не страдает. false — печатать некуда или печать прервали.
     /// </summary>
-    private void ApplyVoiceText(string text)
+    /// <param name="expected">
+    /// Место, где нажали «стоп», — для последнего прохода. null — человек ещё
+    /// говорит: пока не напечатано ни буквы, привязываться не к чему, ведь
+    /// сначала нажать хоткей, а потом кликнуть в поле — обычный порядок.
+    /// </param>
+    private bool ApplyVoiceText(string text, Place? expected = null)
     {
         text ??= string.Empty;
         VoicePartial?.Invoke(this, text);
-        if (text == _voiceTyped) return;
+        if (text == _voiceTyped) return true;
+        if (_voiceDetached) return false;
+
+        // Место сверяем ПОСЛЕ ожидания: зажатый Alt — это часто как раз
+        // Alt+Tab, и окно сменится, пока мы ждём его отпускания.
+        Sender.WaitForModifiersReleased();
+        var here = Here();
+        if (_voiceTyped.Length == 0)
+        {
+            if (expected != null && here != expected) return false;
+            _voicePlace = here;
+        }
+        else if (here != _voicePlace) return false;
 
         int common = 0;
         while (common < text.Length && common < _voiceTyped.Length
                && text[common] == _voiceTyped[common]) common++;
 
-        Sender.WaitForModifiersReleased();
-        if (_voiceTyped.Length > common) Sender.SendBackspaces(_voiceTyped.Length - common);
-        if (text.Length > common) Sender.SendUnicode(text[common..]);
-        _voiceTyped = text;
+        bool done = Sender.SendBackspaces(_voiceTyped.Length - common, _voicePlace.Window)
+                    && Sender.SendUnicode(text[common..], _voicePlace.Window);
+        // Прервали посередине — сколько осталось на экране, неизвестно. Сказать
+        // «напечатано прежнее» нельзя: оно уже стёрто, и пропажу не заметили бы.
+        _voiceTyped = done ? text : string.Empty;
+
+        // Каретка сдвинулась — перевод, который ещё считается, обязан это
+        // заметить. Своё место двигаем следом, но только если между делом не
+        // вмешался человек: тогда оно устарело по-настоящему.
+        int activity = Interlocked.Increment(ref _activity);
+        if (activity == _voicePlace.Activity + 1) _voicePlace = _voicePlace with { Activity = activity };
 
         // Напечатали не то, что вели в ленте, — она больше не отражает экран.
         ResetAll();
+        return done;
     }
 
-    private void StopVoice()
+    /// <summary>
+    /// Те же слова? Последний проход часто меняет только точку или заглавную.
+    /// </summary>
+    private static bool SameWords(string a, string b)
+    {
+        static string Words(string s) => new(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        return Words(a) == Words(b);
+    }
+
+    /// <summary>
+    /// Заканчивает диктовку, когда остановить её хоткеем уже нельзя: программу
+    /// выключили, открыли настройки или заблокировали компьютер. Раньше
+    /// микрофон продолжал писать, а выключить его было нечем.
+    ///
+    /// Печатать дальше ничего не будем, но и сказанное не теряем: расшифровка
+    /// уйдёт в <see cref="TextNotInserted"/>.
+    /// </summary>
+    public void EndVoice()
+    {
+        if (!_recorder.IsRecording && !_transcribing) return;
+        _voiceDetached = true;
+        StopVoice();
+    }
+
+    /// <param name="window">
+    /// Окно, в котором нажали «стоп»: если вживую ещё ничего не напечатано, текст
+    /// пойдёт туда. Ноль — остановились сами, тогда окно, где диктовка началась.
+    /// </param>
+    private void StopVoice(IntPtr window = default)
     {
         if (!_recorder.IsRecording) return;
 
         _voiceTick.Stop();
         var wav = _recorder.Stop();
         VoiceRecordingChanged?.Invoke(this, false);
-        if (wav == null) return;
+        if (wav == null) { VoiceFinished?.Invoke(this, EventArgs.Empty); return; }
+        var target = new Place(window == IntPtr.Zero ? _voicePlace.Window : window,
+            Volatile.Read(ref _activity));
 
         VoiceRecognising?.Invoke(this, EventArgs.Empty);
         _transcribing = true;
@@ -796,10 +980,16 @@ public sealed class App : IDisposable
 
                 // Пустая расшифровка при уже напечатанном тексте — не повод
                 // стирать напечатанное: молчание в конце фразы обычное дело.
-                if (!string.IsNullOrWhiteSpace(text) || _voiceTyped.Length == 0)
-                    ApplyVoiceText(text ?? string.Empty);
+                bool lost = false;
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    // Отправили сообщение, не остановив диктовку: всё сказанное
+                    // уже напечатано, и тревожить человека незачем.
+                    lost = !ApplyVoiceText(text, target) && !SameWords(text, _voiceTyped);
+                }
                 _voiceTyped = string.Empty;
                 VoiceFinished?.Invoke(this, EventArgs.Empty);
+                if (lost) TextNotInserted?.Invoke(this, text!);
             }, null);
         });
     }
@@ -808,12 +998,14 @@ public sealed class App : IDisposable
     /// Замена в выделенном тексте. Выделение читаем ДО показа диалога: окно
     /// заберёт фокус, и вторая попытка прочитать выделение уже ничего не даст.
     /// </summary>
-    private void RunReplace()
+    private void RunReplace(IntPtr window)
     {
+        if (_readingSelection) return;
         Sender.WaitForModifiersReleased();
         Sender.ReleaseHotkeyModifiers();
 
-        var selection = SelectionReader.TryRead();
+        if (!StillActive(window)) return;
+        var selection = ReadSelection(window);
         if (string.IsNullOrEmpty(selection))
         {
             ReplaceNeedsSelection?.Invoke(this, EventArgs.Empty);
@@ -823,7 +1015,11 @@ public sealed class App : IDisposable
         // Запоминаем, куда возвращаться: диалог заберёт фокус себе, а печатать
         // результат надо в то окно, где лежит выделение, а не в последнее
         // активное — им к моменту закрытия может оказаться что угодно.
-        _replaceTarget = GetForegroundWindow();
+        _replaceTarget = window;
+
+        // Пока окно замены открыто, хоткеи молчат, и остановить диктовку было
+        // бы нечем. Сказанное не пропадёт: оно уйдёт в TextNotInserted.
+        StopVoice();
         ReplaceRequested?.Invoke(this, selection);
     }
 
@@ -843,13 +1039,21 @@ public sealed class App : IDisposable
     /// заберёт фокус, а к его закрытию последним активным может оказаться
     /// что угодно.
     /// </summary>
-    private void RunSnippetPicker()
+    private void RunSnippetPicker(IntPtr window)
     {
+        // Список уже открыт (хоткеи в нём работают): второй поверх первого
+        // запомнил бы целью сам список.
+        if (_readingSelection || _pickerOpen) return;
         Sender.WaitForModifiersReleased();
         Sender.ReleaseHotkeyModifiers();
-        _snippetTarget = GetForegroundWindow();
-        SnippetPickerRequested?.Invoke(this, EventArgs.Empty);
+        if (!StillActive(window)) return;
+        _snippetTarget = window;
+        _pickerOpen = true;
+        try { SnippetPickerRequested?.Invoke(this, EventArgs.Empty); }
+        finally { _pickerOpen = false; }
     }
+
+    private bool _pickerOpen;
 
     /// <summary>Печатает выбранный сниппет у курсора. null — человек передумал.</summary>
     public void InsertSnippet(string? text)
@@ -858,11 +1062,16 @@ public sealed class App : IDisposable
         _snippetTarget = IntPtr.Zero;
     }
 
-    /// <summary>Вернуть фокус окну, из которого открыли наш диалог, и напечатать туда текст.</summary>
+    /// <summary>
+    /// Вернуть фокус окну, из которого открыли наш диалог, и напечатать туда
+    /// текст. Окна уже нет или фокус перехватили — не печатаем: иначе сниппет
+    /// уходил в следующее окно, а в терминале каждая его строка выполнялась бы.
+    /// </summary>
     private void TypeInto(IntPtr target, string? text)
     {
         if (string.IsNullOrEmpty(text)) return;
 
+        NoteActivity();
         if (target != IntPtr.Zero)
         {
             SetForegroundWindow(target);
@@ -872,7 +1081,8 @@ public sealed class App : IDisposable
         }
 
         Sender.WaitForModifiersReleased();
-        Sender.SendUnicode(text!);
+        if (target == IntPtr.Zero || !Sender.SendUnicode(text!, target))
+            TextNotInserted?.Invoke(this, text!);
         ResetAll();
     }
 
@@ -896,6 +1106,7 @@ public sealed class App : IDisposable
         // остальное неосвобождённым — а исключение отсюда показывало окно
         // ошибки, и процесс жил дальше, держа файлы, которые меняет инсталлятор.
         Quietly(() => { _hookWatchdog.Stop(); _hookWatchdog.Dispose(); });
+        Quietly(() => Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch);
         Quietly(() => { _voiceTick.Stop(); _voiceTick.Dispose(); });
         Quietly(() => { _voiceCts?.Cancel(); _voiceCts?.Dispose(); });
         Quietly(_recorder.Dispose);
