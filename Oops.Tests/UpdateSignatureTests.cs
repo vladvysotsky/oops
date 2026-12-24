@@ -32,6 +32,16 @@ public class UpdateSignatureTests
     }
 
     [Fact]
+    public void SecondSignatureInTheFileCounts()
+    {
+        // Пропустил переходную версию — знает только старый ключ.
+        var (oldKey, oldSignature) = Sign(Sums);
+        var both = Sign(Sums).Signature + "\r\n" + oldSignature + "\n";
+        Assert.True(UpdateSignature.Verify(Sums, both, new[] { oldKey }));
+        Assert.False(UpdateSignature.Verify(Sums, both, new[] { Sign(Sums).Public }));
+    }
+
+    [Fact]
     public void ChangedFileIsRefused()
     {
         var (key, signature) = Sign(Sums);

@@ -628,7 +628,10 @@ auto-update. Invariants that must not be weakened:
   signature.
   Never replace the public key in one step — installed copies trust only the
   one they carry and would refuse every update for good. Rotation takes two
-  releases, see `tools/new-update-key.ps1`;
+  releases, see `tools/new-update-key.ps1`. Copies that skipped the transitional
+  release know only the old key, so later releases should carry both signatures:
+  `Verify` accepts several, one per line, but `sign-checksums.ps1` writes one for
+  now;
 - `Process.Start(url, UseShellExecute)` launches anything, not just a browser
   (file://, UNC) — every URL coming from external data is checked for https.
 

@@ -31,25 +31,33 @@ public static class UpdateSignature
     }
 
     /// <summary>
-    /// Подписаны ли данные одним из ключей. Любая неясность — «нет»: нет
-    /// ключей, испорченная подпись, не тот формат.
+    /// Подписаны ли данные одним из ключей. Подписей в файле может быть
+    /// несколько, по одной в строке: после смены ключа релиз подписывают и
+    /// старым, и новым, иначе тот, кто пропустил переходную версию, больше не
+    /// смог бы обновиться. Любая неясность — «нет».
     /// </summary>
-    public static bool Verify(byte[] data, string signatureBase64, IEnumerable<string> publicKeys)
+    public static bool Verify(byte[] data, string signatures, IReadOnlyList<string> publicKeys)
     {
-        byte[] signature;
-        try { signature = Convert.FromBase64String(signatureBase64.Trim()); }
-        catch (FormatException) { return false; }
-
-        foreach (var pem in publicKeys)
+        foreach (var line in signatures.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            try
-            {
-                using var key = ECDsa.Create();
-                key.ImportFromPem(pem);
-                if (key.VerifyData(data, signature, HashAlgorithmName.SHA256)) return true;
-            }
-            catch (Exception ex) when (ex is CryptographicException or ArgumentException) { }
+            byte[] signature;
+            try { signature = Convert.FromBase64String(line); }
+            catch (FormatException) { continue; }
+
+            foreach (var pem in publicKeys)
+                if (VerifyOne(data, signature, pem)) return true;
         }
         return false;
+    }
+
+    private static bool VerifyOne(byte[] data, byte[] signature, string pem)
+    {
+        try
+        {
+            using var key = ECDsa.Create();
+            key.ImportFromPem(pem);
+            return key.VerifyData(data, signature, HashAlgorithmName.SHA256);
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException) { return false; }
     }
 }
