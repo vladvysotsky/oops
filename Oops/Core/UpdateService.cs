@@ -14,7 +14,15 @@ public sealed record ReleaseInfo(
     string Notes,
     string? InstallerUrl,
     string PageUrl,
-    string? ChecksumsUrl = null);
+    string? ChecksumsUrl = null,
+    string? SignatureUrl = null)
+{
+    /// <summary>
+    /// Все ли файлы на месте. Без любого из них ставить нельзя — либо релиз
+    /// ещё выкладывается, либо с ним что-то не так.
+    /// </summary>
+    public bool CanInstall => InstallerUrl != null && ChecksumsUrl != null && SignatureUrl != null;
+}
 
 /// <summary>
 /// Проверка и установка обновлений через GitHub Releases.
@@ -127,7 +135,8 @@ public static class UpdateService
             var page = root.TryGetProperty("html_url", out var h) ? h.GetString() ?? ReleasesPageUrl : ReleasesPageUrl;
 
             var release = new ReleaseInfo(version, tag, title, notes,
-                FindInstallerAsset(root), page, FindChecksumsAsset(root));
+                FindInstallerAsset(root), page,
+                FindAsset(root, "SHA256SUMS.txt"), FindAsset(root, "SHA256SUMS.txt.sig"));
             return new CheckResult(release, Failed: false);
         }
         catch
@@ -184,8 +193,8 @@ public static class UpdateService
         return firstExe;
     }
 
-    /// <summary>Ищет файл контрольных сумм SHA256SUMS.txt, который публикует CI.</summary>
-    private static string? FindChecksumsAsset(JsonElement root)
+    /// <summary>Ищет файл релиза по точному имени: суммы или подпись к ним.</summary>
+    private static string? FindAsset(JsonElement root, string fileName)
     {
         if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
             return null;
@@ -195,7 +204,7 @@ public static class UpdateService
             var name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
             var url = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
             if (name == null || url == null) continue;
-            if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)
+            if (name.Equals(fileName, StringComparison.OrdinalIgnoreCase)
                 && IsTrustedDownloadUrl(url))
                 return url;
         }
@@ -212,7 +221,9 @@ public static class UpdateService
 
     /// <summary>
     /// Скачивает инсталлятор во временную папку, сверяет SHA-256 с
-    /// опубликованным CI файлом SHA256SUMS.txt и возвращает путь.
+    /// подписанным файлом SHA256SUMS.txt и возвращает путь.
+    ///
+    /// Подпись проверяется первой: пока она не сошлась, качать нечего.
     ///
     /// Сверка — не формальность: файл будет ЗАПУЩЕН. Битая докачка или
     /// подменённый по дороге файл должны умереть здесь, а не исполниться.
@@ -230,13 +241,17 @@ public static class UpdateService
             throw new InvalidOperationException(L10n.T("update.err.noInstaller"));
         if (string.IsNullOrEmpty(release.ChecksumsUrl))
             throw new InvalidOperationException(L10n.T("update.err.noChecksum"));
+        if (string.IsNullOrEmpty(release.SignatureUrl))
+            throw new InvalidOperationException(L10n.T("update.err.noSignature"));
+
+        using var client = CreateClient();
+        var expected = await FetchSignedChecksumAsync(client, release, ct).ConfigureAwait(false);
 
         var dir = Path.Combine(Path.GetTempPath(), "OopsUpdate");
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir,
             $"Oops-{release.TagName}-setup-{Guid.NewGuid():N}.exe");
 
-        using var client = CreateClient();
         using var response = await client
             .GetAsync(release.InstallerUrl, HttpCompletionOption.ResponseHeadersRead, ct)
             .ConfigureAwait(false);
@@ -263,30 +278,42 @@ public static class UpdateService
             }
         }
 
-        await VerifyChecksumAsync(release, path, ct).ConfigureAwait(false);
+        await VerifyChecksumAsync(path, expected, ct).ConfigureAwait(false);
         return path;
     }
 
     /// <summary>
-    /// Сверяет SHA-256 скачанного файла с SHA256SUMS.txt из того же релиза.
-    /// Формат строк — как у sha256sum: «хеш  имя-файла».
+    /// Сумма установщика из SHA256SUMS.txt — только если список подписан нашим
+    /// ключом и файл относится к этой самой версии.
     /// </summary>
-    private static async Task VerifyChecksumAsync(ReleaseInfo release, string path, CancellationToken ct)
+    private static async Task<string> FetchSignedChecksumAsync(
+        HttpClient client, ReleaseInfo release, CancellationToken ct)
     {
-        using var client = CreateClient();
-        string sums = await client.GetStringAsync(release.ChecksumsUrl, ct).ConfigureAwait(false);
+        // Байты, а не строка: подписан файл как есть, вместе с переводами строк.
+        var sums = await client.GetByteArrayAsync(release.ChecksumsUrl, ct).ConfigureAwait(false);
+        var signature = await client.GetStringAsync(release.SignatureUrl, ct).ConfigureAwait(false);
+        if (!UpdateSignature.Verify(sums, signature, UpdateSignature.LoadKeys()))
+            throw new InvalidOperationException(L10n.T("update.err.badSignature"));
 
-        // Имя файла в релизе — без нашего случайного суффикса.
-        var expected = FindChecksum(sums, Path.GetFileName(new Uri(release.InstallerUrl!).LocalPath));
+        var fileName = Path.GetFileName(new Uri(release.InstallerUrl!).LocalPath);
+        if (!IsInstallerOf(release.TagName, fileName))
+            throw new InvalidOperationException(L10n.T("update.err.badSignature"));
 
-        // Сам список сумм пришёл по тому же каналу, что и файл, поэтому от
-        // компрометации GitHub он не защищает — только от битой загрузки и
-        // подмены в пути. Но отсутствие суммы .exe в файле, который CI всегда
-        // пишет, — уже признак манипуляции с релизом.
-        if (expected == null)
-            throw new InvalidOperationException(
-                L10n.T("update.err.noChecksum"));
+        return FindChecksum(System.Text.Encoding.ASCII.GetString(sums), fileName)
+            ?? throw new InvalidOperationException(L10n.T("update.err.noChecksum"));
+    }
 
+    /// <summary>
+    /// Установщик именно этой версии? Старый релиз подписан по-настоящему, и
+    /// без этой сверки его можно было бы выдать за новый — вместе с дырами,
+    /// которые с тех пор закрыты.
+    /// </summary>
+    public static bool IsInstallerOf(string tag, string fileName) =>
+        fileName.Equals($"oops-Setup-{tag.Trim().TrimStart('v', 'V')}.exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Сверяет SHA-256 скачанного файла с ожидаемой.</summary>
+    private static async Task VerifyChecksumAsync(string path, string expected, CancellationToken ct)
+    {
         using var sha = System.Security.Cryptography.SHA256.Create();
         await using var file = File.OpenRead(path);
         var actual = Convert.ToHexString(await sha.ComputeHashAsync(file, ct).ConfigureAwait(false));

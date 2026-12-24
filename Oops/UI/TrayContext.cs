@@ -564,9 +564,9 @@ public sealed class TrayContext : ApplicationContext
 
             // Сам человек спросил — показываем сразу. Фоновая проверка окно
             // не открывает: она сообщает и ждёт (см. AnnounceUpdate).
-            // Релиз без установщика или суммы ещё выкладывается: подождём
+            // Релиз без установщика, суммы или подписи ещё выкладывается: подождём
             // следующей проверки, поставить его всё равно нельзя.
-            if (silent && (release.InstallerUrl == null || release.ChecksumsUrl == null)) return;
+            if (silent && !release.CanInstall) return;
             if (silent) AnnounceUpdate(release);
             else OfferUpdate(release);
         }

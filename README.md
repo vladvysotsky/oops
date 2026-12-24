@@ -151,7 +151,8 @@ While it runs, the application checks the releases every six hours. When a new
 version is out, a Windows notification says so — it does not steal focus from
 whatever you are typing — and the tray menu item turns into "Install update".
 Installing downloads the installer and runs it. The downloaded file is verified
-against the published SHA-256 before it is launched. Turn the check off with a
+against the published SHA-256 before it is launched, and the list of checksums
+must be signed with the key built into the application. Turn the check off with a
 checkbox in the settings; run it by hand from "Check for updates" in the tray
 menu.
 
