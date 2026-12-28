@@ -54,6 +54,10 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: tools\sign-checksums.ps1 -CheckOnly
 
+      - name: Build the speech helper
+        shell: pwsh
+        run: tools\build-tinyasr.ps1
+
       - name: Test
         run: dotnet test --configuration Release
 
@@ -109,7 +113,9 @@ jobs:
         run: |
           $src = "build\portable\oops.exe"
           if (-not (Test-Path $src)) { throw "Не найден собранный exe: $src" }
-          Compress-Archive -Path $src -DestinationPath "dist\oops-portable-${{ steps.ver.outputs.version }}.zip" -Force
+          # Лицензия распознавателя (GPL) обязана ехать вместе с ним.
+          Copy-Item tinyasr\LICENSE build\portable\oops-tinyasr-LICENSE.txt
+          Compress-Archive -Path $src, build\portable\oops-tinyasr-LICENSE.txt -DestinationPath "dist\oops-portable-${{ steps.ver.outputs.version }}.zip" -Force
 
       # Сборки не подписаны сертификатом, поэтому даём возможность проверить,
       # что скачанный файл — ровно тот, что собрал этот запуск CI.

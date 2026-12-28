@@ -9,6 +9,7 @@
 # Требует:
 #   - .NET 8 SDK    https://dotnet.microsoft.com/download
 #   - Inno Setup 6  https://jrsoftware.org/isinfo.php
+#   - Rust (по желанию, для модели Telegram)  https://rustup.rs
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -39,6 +40,8 @@ if ($running) {
 #
 # Папка чистится перед публикацией: иначе файлы прошлой сборки уедут в
 # установщик вместе с новыми.
+& (Join-Path $RepoRoot "tools\build-tinyasr.ps1") -Optional
+
 Write-Host "[1/2] dotnet publish (папкой)..." -ForegroundColor Cyan
 if (Test-Path $AppDir) { Remove-Item $AppDir -Recurse -Force }
 dotnet publish $Project `

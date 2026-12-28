@@ -16,6 +16,9 @@ namespace Oops.Core;
 public sealed class Recorder : IDisposable
 {
     public const int SampleRate = 16000;
+
+    /// <summary>Сколько байт заголовка перед звуком в том, что мы отдаём.</summary>
+    public const int WavHeaderSize = 44;
     private const int Bits = 16;
     private const int Channels = 1;
 
@@ -118,7 +121,7 @@ public sealed class Recorder : IDisposable
     /// </summary>
     public static byte[] WrapInWav(byte[] pcm)
     {
-        const int headerSize = 44;
+        const int headerSize = WavHeaderSize;
         int byteRate = SampleRate * Channels * (Bits / 8);
         short blockAlign = (short)(Channels * (Bits / 8));
 

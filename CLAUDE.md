@@ -342,23 +342,41 @@ lands in the wrong window. The conditions it comes back under:
   native `bergamot.dll` ends up as a file next to the exe and the single-file
   portable archive loses translation. **`IncludeAllContentForSelfExtract` is
   mandatory alongside it** — see "Traps".
-- `Core/Recorder.cs` + `Core/VoiceInput.cs` — voice input: NAudio captures the
-  audio, `Whisper.net` (whisper.cpp) recognises it. The recording format,
-  16 kHz/mono/16-bit, is nailed down — whisper.cpp accepts nothing else. The
-  audio lives in memory only: the program already sees every keystroke, writing
-  speech to disk on top of that is out of the question.
-  `WhisperFactory` is created once and lives until exit — the model weighs half
-  a gigabyte, and recreating it would cost seconds before every phrase.
+- `Core/Recorder.cs` + `Core/VoiceInput.cs` + `Core/TinyAsr.cs` — voice input:
+  NAudio captures the audio, one of two models recognises it, the user picks
+  which (`AppSettings.VoiceModel`, labelled "OpenAI" and "Telegram" by the
+  author's decision — the one place in the UI where vendors are named).
+  The recording format, 16 kHz/mono/16-bit, is nailed down — both engines accept
+  nothing else. The audio lives in memory only: the program already sees every
+  keystroke, writing speech to disk on top of that is out of the question.
+  An `IVoiceSession` is one recording; `App.OnVoiceTick` gives it everything
+  recorded so far and types the difference. The engine may change its mind about
+  what was already said, so the typed text is compared with the new one by common
+  prefix: the diverging tail is erased and retyped. A tick is skipped while the
+  previous pass is running — a queue would only fall further behind the speech.
+  Turned off by the `VoiceLiveText` setting.
+  - **OpenAI** (Whisper.net). Whisper cannot "continue": every pass re-parses the
+    recording from the start, in a 30-second window. What makes a pass cheaper:
+    half the logical cores instead of whisper.cpp's four threads; the language is
+    fixed once two passes agree on it (detection is an extra encoder run); drafts
+    use a narrower window (`WithAudioContextSize`), the final pass the full one.
+    `WhisperFactory` lives until exit — the model weighs half a gigabyte.
+  - **Telegram** (TinyASR) runs in **a separate process**, `oops-tinyasr.exe`,
+    built from `tinyasr/` (Rust) by `tools/build-tinyasr.ps1`. Never link it into
+    oops: it is GPL-3.0 and oops is MIT, and a crash in it must not take down the
+    process that holds the keyboard hook. Its license file ships next to it. It
+    gets only new audio over stdin and remembers the rest; the protocol is at the
+    top of `tinyasr/src/main.rs`. The engine takes exactly ONE language per
+    recording, so the helper detects it among the languages of the layout pair
+    plus English and checks again as more is heard. `tinyasr/engine` is an
+    unmodified copy of upstream; the models in `ModelCatalog` come from the same
+    commit and change together with it. Without Rust oops still builds, the model
+    is then shown as unavailable.
+  `VoiceRecognitionTests` run both models on synthesised speech, in CI only
+  (`OOPS_TEST_SPEECH`).
   `LimitReached` in `Recorder` is raised OUTSIDE the lock: the subscriber calls
   `Stop()`, which takes the same lock, and inside it that would deadlock on the
   audio driver's thread.
-  Recognition is **streaming**: once a second `App.OnVoiceTick` runs everything
-  recorded since the start of the phrase and types the difference. Whisper
-  cannot "continue" — it re-parses the whole chunk every time and may change its
-  mind about what was already said, so what has been typed is compared with the
-  new text by common prefix: the diverging tail is erased and retyped. A tick is
-  skipped while the previous pass is still running — a queue of passes would only
-  fall further behind the speech. Turned off by the `VoiceLiveText` setting.
   `VoiceInput.CleanText` is mandatory: Whisper marks non-speech with text in
   square brackets (`[BLANK_AUDIO]`, `[MUSIC]`), and on silence that went
   straight into the input field instead of the phrase.

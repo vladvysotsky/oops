@@ -192,6 +192,7 @@ public sealed class App : IDisposable
 
     /// <summary>Номер диктовки: промежуточный проход прошлой к новой не относится.</summary>
     private int _voiceSession;
+    private IVoiceSession? _voice;
     private CancellationTokenSource? _voiceCts;
 
     /// <summary>Меньше секунды звука распознавать бессмысленно — только шум.</summary>
@@ -291,6 +292,7 @@ public sealed class App : IDisposable
         RefreshLayoutPair(force: true);
         RebuildSnippets();
         _recorder.MaxDuration = TimeSpan.FromSeconds(Settings.VoiceMaxSeconds);
+        VoiceInput.Model = Settings.VoiceModel;
     }
 
     /// <summary>
@@ -798,7 +800,7 @@ public sealed class App : IDisposable
         if (_recorder.IsRecording) { StopVoice(window); return; }
         if (_transcribing) return;
 
-        if (!VoiceInput.IsReady)
+        if (!VoiceInput.IsReady(VoiceInput.Model))
         {
             VoiceModelMissing?.Invoke(this, EventArgs.Empty);
             return;
@@ -815,6 +817,11 @@ public sealed class App : IDisposable
             _voicePlace = Here();
             _voiceCts = new CancellationTokenSource();
             _recorder.Start();
+            // Языки раскладок — те, на которых человек пишет, а значит, и говорит.
+            // Английский всегда: он в любой паре под рукой.
+            var pair = LayoutConverter.Pair;
+            _voice = VoiceInput.StartSession($"{pair.First.Language},{pair.Second.Language},en");
+            _voiceTick.Interval = _voice.TickMilliseconds;
             VoiceRecordingChanged?.Invoke(this, true);
             if (Settings.VoiceLiveText) _voiceTick.Start();
         }
@@ -830,7 +837,7 @@ public sealed class App : IDisposable
     /// </summary>
     private async void OnVoiceTick(object? sender, EventArgs e)
     {
-        if (!_recorder.IsRecording) return;
+        if (!_recorder.IsRecording || _voice is not { } voice) return;
 
         // Уже напечатали начало фразы, а человек ушёл в другое окно или поле.
         // Дальше диктовать некуда — заканчиваем сразу, а не через минуту.
@@ -850,10 +857,12 @@ public sealed class App : IDisposable
         try
         {
             var token = _voiceCts?.Token ?? CancellationToken.None;
-            var text = await Task.Run(() => VoiceInput.TranscribeAsync(wav, token));
+            var text = await Task.Run(() => voice.PartialAsync(wav, token));
             // Пока считали, запись могли остановить — тогда последнее слово за
             // финальным проходом, а не за этим.
-            if (_recorder.IsRecording && session == _voiceSession && !ApplyVoiceText(text))
+            // Пусто — ещё не расслышали; уже напечатанное это не отменяет.
+            if (_recorder.IsRecording && session == _voiceSession
+                && !string.IsNullOrWhiteSpace(text) && !ApplyVoiceText(text))
             {
                 // Прервали печать: клик, Esc, другое окно.
                 _voiceDetached = true;
@@ -955,7 +964,11 @@ public sealed class App : IDisposable
         _voiceTick.Stop();
         var wav = _recorder.Stop();
         VoiceRecordingChanged?.Invoke(this, false);
-        if (wav == null) { VoiceFinished?.Invoke(this, EventArgs.Empty); return; }
+        // Черновик, который ещё считается, уже не нужен — пусть не отнимает
+        // процессор у итогового прохода.
+        _voiceCts?.Cancel();
+        var voice = _voice;
+        if (wav == null || voice == null) { VoiceFinished?.Invoke(this, EventArgs.Empty); return; }
         var target = new Place(window == IntPtr.Zero ? _voicePlace.Window : window,
             Volatile.Read(ref _activity));
 
@@ -963,7 +976,7 @@ public sealed class App : IDisposable
         _transcribing = true;
         Task.Run(async () =>
         {
-            try { return (Text: await VoiceInput.TranscribeAsync(wav), Error: (Exception?)null); }
+            try { return (Text: await voice.FinishAsync(wav), Error: (Exception?)null); }
             catch (Exception ex) { return (Text: (string?)null, Error: ex); }
         }).ContinueWith(t =>
         {

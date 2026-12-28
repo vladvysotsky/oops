@@ -45,6 +45,18 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Программа-распознаватель для модели Telegram: собирается отдельно, из
+         папки tinyasr (tools\build-tinyasr.ps1). Без неё oops тоже собирается —
+         модель Telegram тогда в настройках недоступна. Лицензия у неё своя, GPL,
+         и едет вместе с ней. -->
+    <None Include="..\build\tinyasr\oops-tinyasr.exe" Link="oops-tinyasr.exe"
+          Condition="Exists('..\build\tinyasr\oops-tinyasr.exe')"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\tinyasr\LICENSE" Link="oops-tinyasr-LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Иконка вшивается в сборку, а не кладётся файлом рядом: при single-file
          публикации и установке отдельный файл до места не доезжает, и в трее
          оставалась системная заглушка. ApplicationIcon выше — это иконка самого

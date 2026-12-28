@@ -1,0 +1,18 @@
+[package]
+name = "oops-tinyasr"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Speech recognition helper for oops: audio on stdin, text on stdout"
+publish = false
+
+[dependencies]
+tinyasr = { path = "engine" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+# Not "abort": a panic in the engine must end one recognition, not the process.
+panic = "unwind"
+strip = true

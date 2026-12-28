@@ -91,8 +91,11 @@ second fixes everything you typed. Interface and docs are in Russian.</sub>
 - **Перевод** — движок [Bergamot](https://browser.mt/), тот же, что переводит
   страницы в Firefox. Модели из официального реестра Mozilla, около 45 МБ.
   Переводит набранный текст или выделение, направление выбирает по тексту.
-- **Голосовой ввод** — [whisper.cpp](https://github.com/ggerganov/whisper.cpp)
-  через Whisper.net, модель `small`, около 465 МБ. Нажали хоткей — говорите,
+- **Голосовой ввод** — модель на выбор: **Telegram**
+  ([TinyASR](https://github.com/dkaraush/tinyasr), 37 МБ, лёгкая и быстрая;
+  русский, английский и украинский, один язык на запись) или **OpenAI**
+  (Whisper `small` через [whisper.cpp](https://github.com/ggerganov/whisper.cpp),
+  465 МБ, почти сто языков, тяжелее). Нажали хоткей — говорите,
   нажали ещё раз — запись закончена. Текст появляется по ходу речи и уточняется
   на лету; если мельтешение мешает, в настройках это отключается.
 - **Замена в выделенном** — обычный поиск и регулярные выражения, с
@@ -207,6 +210,13 @@ pwsh -ExecutionPolicy Bypass -File dev.ps1
 Ключи: `-NoPull`, `-NoTest`, `-NoRun`, `-Branch <имя>`. Скрипт сам закрывает
 запущенную копию: она держит `oops.exe` открытым, и сборка иначе падает.
 
+Для модели Telegram нужен помощник, который собирается [Rust](https://rustup.rs)
+до `dotnet publish`; без него работает всё остальное:
+
+```
+pwsh -File tools\build-tinyasr.ps1
+```
+
 Установщик — понадобится ещё [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 и PowerShell 7:
 
@@ -248,3 +258,7 @@ pwsh -ExecutionPolicy Bypass -File installer\build.ps1
 ## Лицензия
 
 MIT — см. [LICENSE](LICENSE).
+
+Исключение — папка `tinyasr`: `oops-tinyasr.exe`, отдельная программа, которая
+распознаёт речь моделью Telegram, под GPL-3.0-or-later — см.
+[tinyasr/LICENSE](tinyasr/LICENSE).

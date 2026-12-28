@@ -23,6 +23,8 @@ public sealed class SettingsForm : ThemedForm
     private readonly CheckBox _cbAutoUpdate = new ToggleBox();
     private readonly CheckBox _cbCharByChar = new ToggleBox();
     private readonly CheckBox _cbVoiceLive = new ToggleBox();
+    private readonly SegmentedControl _voiceModel = new();
+    private readonly Label _voiceModelHint = new();
     private readonly CheckBox _cbVerboseLog = new ToggleBox();
     private readonly CheckBox _cbSmartWords = new ToggleBox();
     private readonly SegmentedControl _theme = new();
@@ -251,9 +253,9 @@ public sealed class SettingsForm : ThemedForm
                 AddAutoRow(stack, SectionLabelBeta(L10n.T("settings.voice.title")));
                 AddAutoRow(stack, ModelCard(_voice, "settings.voice.body",
                     "settings.voice",
-                    () => VoiceInput.IsReady,
-                    (p, ct) => VoiceInput.EnsureModelAsync(p, ct),
-                    VoiceInput.RemoveModel));
+                    () => VoiceInput.IsReady(ChosenVoiceModel),
+                    (p, ct) => VoiceInput.EnsureModelAsync(ChosenVoiceModel, p, ct),
+                    () => VoiceInput.RemoveModel(ChosenVoiceModel)));
                 break;
         }
         return stack;
@@ -587,6 +589,8 @@ public sealed class SettingsForm : ThemedForm
             BackColor = Color.Transparent,
         });
 
+        if (section == _voice) AddVoiceModelChoice(rows);
+
         section.Status.Font = Theme.Body;
         section.Status.ForeColor = Theme.Text;
         section.Status.AutoSize = true;
@@ -611,8 +615,49 @@ public sealed class SettingsForm : ThemedForm
         return card;
     }
 
+    private string ChosenVoiceModel => VoiceModel.All[_voiceModel.SelectedIndex];
+
+    /// <summary>
+    /// Выбор модели распознавания. Чья она, сказано в самом переключателе, чем
+    /// отличается — под ним. Кнопка «Скачать» ниже относится к выбранной.
+    /// </summary>
+    private void AddVoiceModelChoice(TableLayoutPanel rows)
+    {
+        _voiceModel.SetItems(
+            L10n.T("settings.voice.model.openai"),
+            L10n.T("settings.voice.model.telegram"));
+        AddAutoRow(rows, Row(L10n.T("settings.voice.model"),
+            L10n.T("settings.voice.model.hint"), _voiceModel));
+
+        _voiceModelHint.Font = Theme.Caption;
+        _voiceModelHint.ForeColor = Theme.TextMuted;
+        _voiceModelHint.AutoSize = true;
+        _voiceModelHint.MaximumSize = new Size(CardInnerWidth, 0);
+        // Высоту вкладки меряют один раз, поэтому место сразу под более
+        // длинное из описаний: иначе при переключении низ вкладки обрезало бы.
+        _voiceModelHint.MinimumSize = new Size(0, VoiceModel.All.Max(m => TextRenderer.MeasureText(
+            VoiceModelHint(m), Theme.Caption, new Size(CardInnerWidth, 0), TextFormatFlags.WordBreak).Height));
+        _voiceModelHint.Margin = new Padding(0, Theme.S1, 0, Theme.S2);
+        _voiceModelHint.BackColor = Color.Transparent;
+        AddAutoRow(rows, _voiceModelHint);
+
+        _voiceModel.SelectedIndexChanged -= OnVoiceModelChanged;
+        _voiceModel.SelectedIndexChanged += OnVoiceModelChanged;
+        _voiceModelHint.Text = VoiceModelHint(ChosenVoiceModel);
+    }
+
+    private static string VoiceModelHint(string model) => VoiceInput.IsAvailable(model)
+        ? L10n.T($"settings.voice.model.{model}.hint", ModelCatalog.VoiceMegabytes(model))
+        : L10n.T("settings.voice.model.unavailable");
+
+    private void OnVoiceModelChanged(object? sender, EventArgs e)
+    {
+        _voiceModelHint.Text = VoiceModelHint(ChosenVoiceModel);
+        RefreshModelCard(_voice, "settings.voice", () => VoiceInput.IsReady(ChosenVoiceModel));
+    }
+
     /// <summary>Показывает, что сейчас с моделями: скачаны или их нет.</summary>
-    private static void RefreshModelCard(ModelSection section, string prefix, Func<bool> isReady)
+    private void RefreshModelCard(ModelSection section, string prefix, Func<bool> isReady)
     {
         // Во время загрузки текст ведёт обработчик прогресса — не перебиваем.
         if (section.Cts != null) return;
@@ -623,10 +668,11 @@ public sealed class SettingsForm : ThemedForm
             : L10n.T(prefix + ".absent", Megabytes(prefix));
         section.Action.Text = L10n.T(ready ? prefix + ".remove" : prefix + ".download");
         section.Action.Primary = !ready;
+        section.Action.Enabled = section != _voice || VoiceInput.IsAvailable(ChosenVoiceModel);
     }
 
-    private static int Megabytes(string prefix) => prefix == "settings.voice"
-        ? ModelCatalog.VoiceMegabytes
+    private int Megabytes(string prefix) => prefix == "settings.voice"
+        ? ModelCatalog.VoiceMegabytes(ChosenVoiceModel)
         : ModelCatalog.TranslationMegabytes;
 
     private async Task ToggleModels(ModelSection section, string prefix,
@@ -648,6 +694,9 @@ public sealed class SettingsForm : ThemedForm
         section.Cts = new CancellationTokenSource();
         section.Action.Text = L10n.T("common.cancel");
         section.Action.Primary = false;
+        // Пока качается одна модель, выбрать другую нельзя: кнопка под
+        // переключателем относилась бы уже не к той.
+        if (section == _voice) _voiceModel.Enabled = false;
         try
         {
             var progress = new Progress<ModelProgress>(p =>
@@ -669,6 +718,7 @@ public sealed class SettingsForm : ThemedForm
         {
             section.Cts.Dispose();
             section.Cts = null;
+            if (section == _voice) _voiceModel.Enabled = true;
             RefreshModelCard(section, prefix, isReady);
         }
     }
@@ -1167,6 +1217,7 @@ public sealed class SettingsForm : ThemedForm
         _cbAutoUpdate.Checked = _settings.AutoCheckUpdates;
         _cbCharByChar.Checked = _settings.CharByCharTyping;
         _cbVoiceLive.Checked = _settings.VoiceLiveText;
+        _voiceModel.SelectedIndex = Math.Max(0, Array.IndexOf(VoiceModel.All, _settings.VoiceModel));
         _cbVerboseLog.Checked = _settings.VerboseLog;
         _cbSmartWords.Checked = _settings.SmartWordSelection;
         if (ShowLayoutChoice && LayoutPair.Choose(_layouts, _settings.LayoutFirst, _settings.LayoutSecond) is { } pair)
@@ -1274,6 +1325,7 @@ public sealed class SettingsForm : ThemedForm
         _settings.AutoCheckUpdates = _cbAutoUpdate.Checked;
         _settings.CharByCharTyping = _cbCharByChar.Checked;
         _settings.VoiceLiveText = _cbVoiceLive.Checked;
+        _settings.VoiceModel = ChosenVoiceModel;
         _settings.SmartWordSelection = _cbSmartWords.Checked;
 
         // Лог включаем и выключаем сразу: человек жмёт «Сохранить» ровно

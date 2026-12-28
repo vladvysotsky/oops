@@ -144,7 +144,7 @@ public sealed class TrayContext : ApplicationContext
 
         _app.VoiceModelMissing += (_, _) => Notice.Info(null,
             L10n.T("voice.models.title"),
-            L10n.T("voice.models.body", ModelCatalog.VoiceMegabytes),
+            L10n.T("voice.models.body", ModelCatalog.VoiceMegabytes(VoiceInput.Model)),
             L10n.T("voice.models.hint"));
 
         _app.VoiceFailed += (_, ex) => Notice.Error(null,

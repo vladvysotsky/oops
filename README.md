@@ -88,8 +88,11 @@ tab — the models are downloaded there too.
   that translates pages in Firefox. Models from Mozilla's official registry,
   about 45 MB. Translates what you typed or the selection, and picks the
   direction from the text itself.
-- **Voice input** — [whisper.cpp](https://github.com/ggerganov/whisper.cpp) via
-  Whisper.net, the `small` model, about 465 MB. Press the hotkey and speak;
+- **Voice input** — with a model of your choice: **Telegram**
+  ([TinyASR](https://github.com/dkaraush/tinyasr), 37 MB, light and fast;
+  English, Russian and Ukrainian, one language per recording) or **OpenAI**
+  (Whisper `small` via [whisper.cpp](https://github.com/ggerganov/whisper.cpp),
+  465 MB, almost a hundred languages, heavier). Press the hotkey and speak;
   press it again to finish. Text appears while you speak and is refined as it
   goes; if the churn distracts you, turn that off in the settings.
 - **Replace in selection** — plain search and regular expressions, with a
@@ -207,6 +210,13 @@ pwsh -ExecutionPolicy Bypass -File dev.ps1
 Switches: `-NoPull`, `-NoTest`, `-NoRun`, `-Branch <name>`. The script closes a
 running copy itself: it holds `oops.exe` open and the build fails otherwise.
 
+The Telegram voice model needs a helper built with [Rust](https://rustup.rs),
+before `dotnet publish`; without it everything else works:
+
+```
+pwsh -File tools\build-tinyasr.ps1
+```
+
 For the installer you also need [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 and PowerShell 7:
 
@@ -247,3 +257,7 @@ WinForms events. Most of that list is fixed bugs, not speculation.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+The exception is the `tinyasr` folder: `oops-tinyasr.exe`, a separate program
+that recognises speech with the Telegram model, is GPL-3.0-or-later — see
+[tinyasr/LICENSE](tinyasr/LICENSE).

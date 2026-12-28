@@ -23,11 +23,49 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      # До сборки: готовый exe подхватывает Oops.csproj.
+      - name: Build the speech helper
+        shell: pwsh
+        run: tools\build-tinyasr.ps1
+
       - name: Restore
         run: dotnet restore
 
       - name: Build
+        id: build
         run: dotnet build --configuration Release --no-restore
 
       - name: Test
         run: dotnet test --configuration Release --no-build --verbosity normal
+
+      # Обе модели на настоящей речи: тесты без микрофона и моделей не заметят,
+      # что распознавание перестало работать. Голос — встроенный в Windows.
+      - name: Synthesise speech
+        # Упавший модульный тест не повод не узнать, работает ли распознавание.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono')
+          $voice.SetOutputToWaveFile("$env:RUNNER_TEMP\speech.wav", $format)
+          $voice.Speak('Please check the weather tomorrow morning and send me a short message before the meeting starts.')
+          $voice.Dispose()
+
+      - name: Recognise it with both models
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $env:OOPS_TEST_SPEECH = "$env:RUNNER_TEMP\speech.wav"
+          dotnet test --configuration Release --no-build --filter VoiceRecognitionTests --logger "console;verbosity=detailed"
+
+      # Портативный архив — один файл. Помощник, оставшийся рядом с exe, в архив
+      # не попал бы, и модель Telegram молча пропала бы из него.
+      - name: Portable build is a single file
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          dotnet publish Oops -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o build\portable
+          if ($LASTEXITCODE -ne 0) { throw "publish" }
+          $loose = Get-ChildItem build\portable -Recurse -File | Where-Object { $_.Name -ne 'oops.exe' -and $_.Extension -ne '.pdb' }
+          if ($loose) { throw "Рядом с exe остались файлы: $($loose.Name -join ', ')" }

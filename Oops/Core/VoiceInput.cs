@@ -4,12 +4,13 @@ using Whisper.net;
 namespace Oops.Core;
 
 /// <summary>
-/// Голосовой ввод: распознавание речи движком whisper.cpp, целиком на машине.
+/// Голосовой ввод: распознавание речи целиком на машине — моделью OpenAI
+/// (whisper.cpp) или Telegram (<see cref="TinyAsr"/>), на выбор человека.
 ///
 /// Как и перевод, ничего никуда не отправляет. Записанный звук существует
 /// только в памяти и только до конца распознавания.
 ///
-/// Модель тяжёлая (полгигабайта), поэтому <see cref="WhisperFactory"/>
+/// Модель Whisper тяжёлая (полгигабайта), поэтому <see cref="WhisperFactory"/>
 /// создаётся один раз и живёт до выхода: пересоздавать её на каждое нажатие
 /// значило бы ждать несколько секунд перед каждой фразой.
 /// </summary>
@@ -17,41 +18,117 @@ public static class VoiceInput
 {
     private static readonly object Gate = new();
     private static WhisperFactory? _factory;
+    private static string _model = VoiceModel.OpenAi;
 
-    /// <summary>Модель скачана.</summary>
-    public static bool IsReady => ModelStore.IsInstalled(ModelCatalog.Voice);
-
-    public static Task EnsureModelAsync(
-        IProgress<ModelProgress>? progress = null, CancellationToken ct = default) =>
-        ModelStore.EnsureAsync(ModelCatalog.Voice, progress, ct);
-
-    public static void RemoveModel()
+    /// <summary>Выбранная модель. Смена выгружает прежнюю из памяти.</summary>
+    public static string Model
     {
-        Unload();
-        ModelStore.Remove(ModelCatalog.Voice);
+        get => _model;
+        set
+        {
+            if (_model == value) return;
+            _model = value;
+            Unload();
+        }
+    }
+
+    /// <summary>Модель скачана, и её есть чем запустить.</summary>
+    public static bool IsReady(string model) =>
+        IsAvailable(model) && ModelStore.IsInstalled(ModelCatalog.VoicePackage(model));
+
+    /// <summary>Есть ли в этой сборке движок для модели.</summary>
+    public static bool IsAvailable(string model) => model != VoiceModel.Telegram || TinyAsr.IsAvailable;
+
+    public static Task EnsureModelAsync(string model,
+        IProgress<ModelProgress>? progress = null, CancellationToken ct = default) =>
+        ModelStore.EnsureAsync(ModelCatalog.VoicePackage(model), progress, ct);
+
+    public static void RemoveModel(string model)
+    {
+        if (model == _model) Unload();
+        ModelStore.Remove(ModelCatalog.VoicePackage(model));
     }
 
     /// <summary>
-    /// Распознаёт WAV (16 кГц, моно, 16 бит — что отдаёт <see cref="Recorder"/>).
-    /// Возвращает пустую строку, если речи не нашлось.
-    ///
-    /// Язык определяется автоматически: человек, который переключает раскладку
-    /// по десять раз в час, говорит на обоих языках, и спрашивать его о языке
-    /// перед каждой фразой — худшее, что можно сделать.
+    /// Начинает распознавание одной записи. Модель грузится сразу, в фоне, — пока
+    /// человек произносит первые слова.
     /// </summary>
-    public static async Task<string> TranscribeAsync(byte[] wav, CancellationToken ct = default)
+    /// <param name="languages">
+    /// На каких языках могут говорить («en,ru») — для модели Telegram: ей язык
+    /// надо назвать. Whisper определяет его сам.
+    /// </param>
+    public static IVoiceSession StartSession(string languages) =>
+        _model == VoiceModel.Telegram ? new TinyAsr.Session(languages) : new WhisperSession();
+
+    /// <summary>
+    /// Whisper не умеет продолжать: каждый проход разбирает запись с начала. Всё,
+    /// что здесь есть, — про то, чтобы такой проход стоил дешевле.
+    /// </summary>
+    private sealed class WhisperSession : IVoiceSession
     {
-        var factory = Factory();
-        await using var processor = factory.CreateBuilder()
-            .WithLanguage("auto")
-            .Build();
+        /// <summary>
+        /// По умолчанию whisper.cpp берёт не больше четырёх потоков. Логических
+        /// ядер вдвое больше настоящих, а лишние потоки только мешают друг другу.
+        /// </summary>
+        private static readonly int Threads =
+            Math.Clamp(Environment.ProcessorCount / 2, Math.Min(4, Environment.ProcessorCount), 8);
 
-        using var audio = new MemoryStream(wav);
-        var text = new StringBuilder();
-        await foreach (var segment in processor.ProcessAsync(audio, ct).ConfigureAwait(false))
-            text.Append(segment.Text);
+        /// <summary>Окно Whisper: 30 секунд — это 1500 отсчётов, 50 на секунду.</summary>
+        private const int FullContext = 1500;
+        private const int MinContext = 768;
+        private const int BytesPerSecond = Recorder.SampleRate * 2;
 
-        return CleanText(text.ToString());
+        private string? _guess;     // язык прошлого прохода
+        private string? _language;  // язык, на котором сошлись два прохода подряд
+
+        public WhisperSession() => _ = Task.Run(() =>
+        {
+            try { Factory(); }
+            catch { /* скажет настоящий проход */ }
+        });
+
+        public int TickMilliseconds => 1000;
+
+        public Task<string> PartialAsync(byte[] wav, CancellationToken ct) => RunAsync(wav, partial: true, ct);
+
+        public Task<string> FinishAsync(byte[] wav) => RunAsync(wav, partial: false, default);
+
+        /// <summary>
+        /// Язык определяется автоматически: человек, который переключает
+        /// раскладку по десять раз в час, говорит на обоих языках, и спрашивать
+        /// его перед каждой фразой — худшее, что можно сделать. Но определение
+        /// стоит лишнего прогона, поэтому после двух одинаковых ответов на
+        /// записи длиннее трёх секунд оно больше не повторяется.
+        /// </summary>
+        private async Task<string> RunAsync(byte[] wav, bool partial, CancellationToken ct)
+        {
+            var builder = Factory().CreateBuilder()
+                .WithThreads(Threads)
+                .WithLanguage(_language ?? "auto");
+
+            // Whisper всегда разбирает окно в 30 секунд, даже если сказано два
+            // слова. Для черновика окно сужаем по длине записи; итоговый проход —
+            // с полным: точность важнее, а он один.
+            int context = Math.Max(MinContext, (wav.Length / BytesPerSecond + 3) * 50);
+            if (partial && context < FullContext) builder = builder.WithAudioContextSize(context);
+
+            await using var processor = builder.Build();
+            using var audio = new MemoryStream(wav);
+            var text = new StringBuilder();
+            string? heard = null;
+            await foreach (var segment in processor.ProcessAsync(audio, ct).ConfigureAwait(false))
+            {
+                text.Append(segment.Text);
+                heard ??= segment.Language;
+            }
+
+            if (_language == null && !string.IsNullOrEmpty(heard) && wav.Length > 3 * BytesPerSecond)
+            {
+                if (heard == _guess) _language = heard;
+                _guess = heard;
+            }
+            return CleanText(text.ToString());
+        }
     }
 
     /// <summary>
@@ -89,6 +166,7 @@ public static class VoiceInput
             _factory?.Dispose();
             _factory = null;
         }
+        TinyAsr.Kill();
     }
 
     private static WhisperFactory Factory()
@@ -96,7 +174,7 @@ public static class VoiceInput
         lock (Gate)
         {
             if (_factory != null) return _factory;
-            if (!IsReady) throw new InvalidOperationException(L10n.T("voice.err.noModel"));
+            if (!IsReady(VoiceModel.OpenAi)) throw new InvalidOperationException(L10n.T("voice.err.noModel"));
 
             var path = ModelStore.PathTo(ModelCatalog.Voice, ModelCatalog.Voice.Files[0]);
             return _factory = WhisperFactory.FromPath(path);

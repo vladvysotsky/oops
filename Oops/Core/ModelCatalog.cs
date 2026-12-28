@@ -65,8 +65,32 @@ public static class ModelCatalog
             "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b", 487_601_967),
     });
 
+    /// <summary>
+    /// Модель Telegram (TinyASR): русский, английский и украинский в одном файле,
+    /// определение речи и определение языка. Порядок файлов — порядок
+    /// аргументов oops-tinyasr.exe.
+    ///
+    /// Адреса указывают на тот же коммит, из которого взят код в папке tinyasr:
+    /// формат модели и движок меняются вместе.
+    /// </summary>
+    public static readonly ModelPackage VoiceTelegram = new("voice-tinyasr", new[]
+    {
+        TinyAsr("en-ru-uk.tzf", "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53", 33_400_935),
+        TinyAsr("silero_vad.onnx", "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13", 1_936_861),
+        TinyAsr("tinylid.bin", "3c5a84e8ef21c8245f07a9fe1f3ea2c0bf1366b2a2db7ecc26668d491ecf8e79", 3_878_012),
+    });
+
+    private static ModelFile TinyAsr(string name, string sha256, long bytes) => new(name,
+        "https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models/"
+        + name + ".gz", sha256, bytes, Gzip: true);
+
+    /// <summary>Пакет выбранной модели, см. <see cref="VoiceModel"/>.</summary>
+    public static ModelPackage VoicePackage(string model) =>
+        model == VoiceModel.Telegram ? VoiceTelegram : Voice;
+
     /// <summary>Сколько весит модель распознавания речи, в мегабайтах.</summary>
-    public static int VoiceMegabytes => (int)Math.Round(Voice.TotalBytes / 1024.0 / 1024.0);
+    public static int VoiceMegabytes(string model) =>
+        (int)Math.Round(VoicePackage(model).TotalBytes / 1024.0 / 1024.0);
 
     /// <summary>Оба направления перевода: без обоих переводить нечем.</summary>
     public static readonly IReadOnlyList<ModelPackage> Translation = new[] { RuEn, EnRu };
