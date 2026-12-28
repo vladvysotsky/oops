@@ -87,6 +87,9 @@ public sealed class SettingsForm : ThemedForm
     /// </summary>
     private string _themePref;
 
+    /// <summary>Выбранная, но ещё не сохранённая модель: переживает пересборку окна.</summary>
+    private string _voiceModelPref;
+
     /// <summary>Вызывается, когда язык сменили: трей пересобирает своё меню.</summary>
     private readonly Action? _onLanguageChanged;
 
@@ -108,6 +111,7 @@ public sealed class SettingsForm : ThemedForm
         _snippetsHotkey = Clone(settings.SnippetsHotkey);
         _languagePref = settings.Language;
         _themePref = settings.Theme;
+        _voiceModelPref = settings.VoiceModel;
 
         Text = "oops";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -652,6 +656,7 @@ public sealed class SettingsForm : ThemedForm
 
     private void OnVoiceModelChanged(object? sender, EventArgs e)
     {
+        _voiceModelPref = ChosenVoiceModel;
         _voiceModelHint.Text = VoiceModelHint(ChosenVoiceModel);
         RefreshModelCard(_voice, "settings.voice", () => VoiceInput.IsReady(ChosenVoiceModel));
     }
@@ -663,8 +668,10 @@ public sealed class SettingsForm : ThemedForm
         if (section.Cts != null) return;
 
         bool ready = isReady();
+        // Скачать мало: диктует та модель, что сохранена в настройках.
+        bool unsaved = section == _voice && ChosenVoiceModel != _settings.VoiceModel;
         section.Status.Text = ready
-            ? L10n.T(prefix + ".ready")
+            ? L10n.T(prefix + (unsaved ? ".readyUnsaved" : ".ready"))
             : L10n.T(prefix + ".absent", Megabytes(prefix));
         section.Action.Text = L10n.T(ready ? prefix + ".remove" : prefix + ".download");
         section.Action.Primary = !ready;
@@ -1217,7 +1224,7 @@ public sealed class SettingsForm : ThemedForm
         _cbAutoUpdate.Checked = _settings.AutoCheckUpdates;
         _cbCharByChar.Checked = _settings.CharByCharTyping;
         _cbVoiceLive.Checked = _settings.VoiceLiveText;
-        _voiceModel.SelectedIndex = Math.Max(0, Array.IndexOf(VoiceModel.All, _settings.VoiceModel));
+        _voiceModel.SelectedIndex = Math.Max(0, Array.IndexOf(VoiceModel.All, _voiceModelPref));
         _cbVerboseLog.Checked = _settings.VerboseLog;
         _cbSmartWords.Checked = _settings.SmartWordSelection;
         if (ShowLayoutChoice && LayoutPair.Choose(_layouts, _settings.LayoutFirst, _settings.LayoutSecond) is { } pair)

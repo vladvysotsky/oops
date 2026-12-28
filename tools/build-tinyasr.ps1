@@ -27,8 +27,17 @@ if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
     throw $message
 }
 
-rustup toolchain install $Toolchain --profile minimal --no-self-update
-if ($LASTEXITCODE -ne 0) { throw "rustup: код возврата $LASTEXITCODE" }
+# Уже стоит — в сеть не ходим: install проверяет обновления даже для точной
+# версии и без сети падает.
+$installed = rustup toolchain list | Where-Object { ($_ -split ' ')[0] -eq $Toolchain }
+if (-not $installed) {
+    rustup toolchain install $Toolchain --profile minimal --no-self-update
+    if ($LASTEXITCODE -ne 0) {
+        $message = "rustup: код возврата $LASTEXITCODE"
+        if ($Optional) { Write-Warning "$message — модель Telegram не собрана заново"; return }
+        throw $message
+    }
+}
 
 cargo "+$Toolchain" build --release --locked --manifest-path (Join-Path $Source "Cargo.toml") --target-dir (Join-Path $Source "target")
 if ($LASTEXITCODE -ne 0) { throw "cargo: код возврата $LASTEXITCODE" }

@@ -99,6 +99,7 @@ struct Recording<'m> {
     lid: &'m lid::Model,
     langs: Vec<String>,
     pcm: Vec<f32>,
+    quiet: usize,      // samples of silence before the speech
     next_check: usize, // in samples
     live: Option<Live<'m>>,
 }
@@ -120,7 +121,7 @@ impl<'m> Recording<'m> {
         if langs.is_empty() {
             langs = all.iter().map(|s| s.to_string()).collect();
         }
-        Recording { models, lid, langs, pcm: Vec::new(), next_check: FIRST_CHECK, live: None }
+        Recording { models, lid, langs, pcm: Vec::new(), quiet: 0, next_check: FIRST_CHECK, live: None }
     }
 
     fn hear(&mut self, data: &[u8]) {
@@ -142,7 +143,9 @@ impl<'m> Recording<'m> {
         if self.pcm.len() >= self.next_check {
             match self.language() {
                 Some(lang) => {
-                    self.next_check = if self.next_check >= LAST_CHECK { usize::MAX } else { self.next_check * 2 };
+                    let heard = self.pcm.len() - self.quiet;
+                    self.next_check =
+                        if heard >= LAST_CHECK { usize::MAX } else { self.quiet + (heard * 2).max(FIRST_CHECK) };
                     if self.live.as_ref().is_none_or(|l| l.lang != lang) {
                         self.live = Live::new(self.models, lang);
                         if let Some(l) = &mut self.live {
@@ -151,7 +154,10 @@ impl<'m> Recording<'m> {
                         fed = true;
                     }
                 }
-                None => self.next_check = self.pcm.len() + RATE / 2, // silence so far
+                None => {
+                    self.quiet = self.pcm.len();
+                    self.next_check = self.quiet + RATE / 2;
+                }
             }
         }
         let Some(live) = self.live.as_mut() else { return String::new() };

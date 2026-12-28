@@ -358,7 +358,8 @@ lands in the wrong window. The conditions it comes back under:
   - **OpenAI** (Whisper.net). Whisper cannot "continue": every pass re-parses the
     recording from the start, in a 30-second window. What makes a pass cheaper:
     half the logical cores instead of whisper.cpp's four threads; the language is
-    fixed once a pass heard enough letters (detection is an extra run over the
+    kept once a pass heard enough letters and re-checked only when the recording
+    has grown fourfold (detection is an extra run over the
     full window, measured dearer than the draft itself); drafts
     use a narrower window (`WithAudioContextSize`), the final pass the full one.
     `WhisperFactory` lives until exit — the model weighs half a gigabyte.
@@ -368,8 +369,8 @@ lands in the wrong window. The conditions it comes back under:
     process that holds the keyboard hook. Its license file ships next to it. It
     gets only new audio over stdin and remembers the rest; the protocol is at the
     top of `tinyasr/src/main.rs`. The engine takes exactly ONE language per
-    recording, so the helper detects it among the languages of the layout pair
-    plus English and checks again as more is heard. `tinyasr/engine` is an
+    recording, so the helper detects it among the languages of the
+    layouts installed in Windows plus English and checks again as more is heard. `tinyasr/engine` is an
     unmodified copy of upstream; the models in `ModelCatalog` come from the same
     commit and change together with it. Without Rust oops still builds, the model
     is then shown as unavailable.

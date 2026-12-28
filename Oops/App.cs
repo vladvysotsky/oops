@@ -818,9 +818,9 @@ public sealed class App : IDisposable
             _voiceCts = new CancellationTokenSource();
             _recorder.Start();
             // Языки раскладок — те, на которых человек пишет, а значит, и говорит.
-            // Английский всегда: он в любой паре под рукой.
-            var pair = LayoutConverter.Pair;
-            _voice = VoiceInput.StartSession($"{pair.First.Language},{pair.Second.Language},en");
+            // Всех установленных, а не пары для исправления: в неё третий язык
+            // не входит. Английский — всегда.
+            _voice = VoiceInput.StartSession(string.Join(",", SystemLayouts.Languages().Append("en")));
             _voiceTick.Interval = _voice.TickMilliseconds;
             VoiceRecordingChanged?.Invoke(this, true);
             if (Settings.VoiceLiveText) _voiceTick.Start();

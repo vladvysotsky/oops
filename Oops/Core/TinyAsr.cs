@@ -67,6 +67,11 @@ internal static class TinyAsr
                 Log.Write("распознавание: перезапуск после сбоя: " + ex.GetType().Name);
                 return await Locked(p => SendAsync(p, 'F', wav)).ConfigureAwait(false);
             }
+            finally
+            {
+                // Модель сменили, пока мы досчитывали: программа больше не нужна.
+                if (VoiceInput.Model != VoiceModel.Telegram) Kill();
+            }
         }
 
         private async Task<string> SendAsync(Process process, char kind, byte[] wav)

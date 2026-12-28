@@ -18,6 +18,8 @@ public static class VoiceInput
 {
     private static readonly object Gate = new();
     private static WhisperFactory? _factory;
+    private static int _passes;         // сколько проходов сейчас считает на _factory
+    private static bool _unloadPending; // выгрузить, когда они закончатся
     private static string _model = VoiceModel.OpenAi;
 
     /// <summary>Выбранная модель. Смена выгружает прежнюю из памяти.</summary>
@@ -45,7 +47,7 @@ public static class VoiceInput
 
     public static void RemoveModel(string model)
     {
-        if (model == _model) Unload();
+        if (model == _model || model == VoiceModel.Telegram) Unload();
         ModelStore.Remove(ModelCatalog.VoicePackage(model));
     }
 
@@ -84,7 +86,11 @@ public static class VoiceInput
         /// </summary>
         private const int LettersToTrustLanguage = 25;
 
-        private string? _language;  // язык записи, когда он уже ясен
+        /// <summary>Язык, услышанный на стольких секундах, уже не перепроверяем.</summary>
+        private const int SureSeconds = 10;
+
+        private string? _language;   // язык записи, когда он уже ясен
+        private int _trustedUntil;   // до какой длины записи ему верить
 
         public WhisperSession() => _ = Task.Run(() =>
         {
@@ -103,13 +109,23 @@ public static class VoiceInput
         /// раскладку по десять раз в час, говорит на обоих языках, и спрашивать
         /// его перед каждой фразой — худшее, что можно сделать. Но определение
         /// стоит лишнего прогона по полному окну — дороже самого черновика, —
-        /// поэтому, как только язык ясен, оно больше не повторяется.
+        /// поэтому на каждом проходе не повторяется. Но по первым словам легко
+        /// ошибиться, и ошибка испортила бы всю диктовку: язык, услышанный на
+        /// коротком начале, перепроверяем, когда запись выросла вчетверо.
         /// </summary>
         private async Task<string> RunAsync(byte[] wav, bool partial, CancellationToken ct)
         {
-            var builder = Factory().CreateBuilder()
+            var factory = Acquire();
+            try { return await PassAsync(factory, wav, partial, ct).ConfigureAwait(false); }
+            finally { Release(); }
+        }
+
+        private async Task<string> PassAsync(WhisperFactory factory, byte[] wav, bool partial, CancellationToken ct)
+        {
+            string? known = wav.Length <= _trustedUntil ? _language : null;
+            var builder = factory.CreateBuilder()
                 .WithThreads(Threads)
-                .WithLanguage(_language ?? "auto");
+                .WithLanguage(known ?? "auto");
 
             // Whisper всегда разбирает окно в 30 секунд, даже если сказано два
             // слова. Для черновика окно сужаем по длине записи; итоговый проход —
@@ -128,8 +144,11 @@ public static class VoiceInput
             }
 
             var clean = CleanText(text.ToString());
-            if (clean.Count(char.IsLetter) >= LettersToTrustLanguage && !string.IsNullOrEmpty(heard))
-                _language ??= heard;
+            if (known == null && clean.Count(char.IsLetter) >= LettersToTrustLanguage && !string.IsNullOrEmpty(heard))
+            {
+                _language = heard;
+                _trustedUntil = wav.Length >= SureSeconds * BytesPerSecond ? int.MaxValue : wav.Length * 4;
+            }
             return clean;
         }
     }
@@ -161,15 +180,45 @@ public static class VoiceInput
         return text;
     }
 
-    /// <summary>Выгружает модель из памяти — она занимает сотни мегабайт.</summary>
+    /// <summary>
+    /// Выгружает модель из памяти — она занимает сотни мегабайт. Если на ней ещё
+    /// считают, выгрузка ждёт конца прохода: освободить память под работающим
+    /// нативным кодом — уронить всю программу.
+    /// </summary>
     public static void Unload()
     {
         lock (Gate)
         {
-            _factory?.Dispose();
-            _factory = null;
+            _unloadPending = _passes > 0;
+            if (!_unloadPending) DisposeFactory();
         }
         TinyAsr.Kill();
+    }
+
+    private static WhisperFactory Acquire()
+    {
+        lock (Gate)
+        {
+            var factory = Factory();
+            _passes++;
+            return factory;
+        }
+    }
+
+    private static void Release()
+    {
+        lock (Gate)
+        {
+            if (--_passes > 0 || !_unloadPending) return;
+            _unloadPending = false;
+            DisposeFactory();
+        }
+    }
+
+    private static void DisposeFactory()
+    {
+        _factory?.Dispose();
+        _factory = null;
     }
 
     private static WhisperFactory Factory()
