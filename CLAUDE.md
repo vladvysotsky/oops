@@ -358,7 +358,8 @@ lands in the wrong window. The conditions it comes back under:
   - **OpenAI** (Whisper.net). Whisper cannot "continue": every pass re-parses the
     recording from the start, in a 30-second window. What makes a pass cheaper:
     half the logical cores instead of whisper.cpp's four threads; the language is
-    fixed once two passes agree on it (detection is an extra encoder run); drafts
+    fixed once a pass heard enough letters (detection is an extra run over the
+    full window, measured dearer than the draft itself); drafts
     use a narrower window (`WithAudioContextSize`), the final pass the full one.
     `WhisperFactory` lives until exit — the model weighs half a gigabyte.
   - **Telegram** (TinyASR) runs in **a separate process**, `oops-tinyasr.exe`,

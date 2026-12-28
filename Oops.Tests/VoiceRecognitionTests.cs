@@ -38,7 +38,7 @@ public class VoiceRecognitionTests
             {
                 var session = VoiceInput.StartSession("en,ru");
                 string live = string.Empty;
-                for (int part = 1; part <= 3; part++)
+                foreach (int part in new[] { 1, 2, 3, 3 })
                 {
                     var heard = Recorder.WrapInWav(pcm[..(pcm.Length * part / 3 / 2 * 2)]);
                     var clock = Stopwatch.StartNew();

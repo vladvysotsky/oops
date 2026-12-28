@@ -78,8 +78,13 @@ public static class VoiceInput
         private const int MinContext = 768;
         private const int BytesPerSecond = Recorder.SampleRate * 2;
 
-        private string? _guess;     // язык прошлого прохода
-        private string? _language;  // язык, на котором сошлись два прохода подряд
+        /// <summary>
+        /// Меньше букв — языку не верим: на тишине Whisper выдумывает короткие
+        /// фразы вроде «Thanks for watching», и язык у них случайный.
+        /// </summary>
+        private const int LettersToTrustLanguage = 25;
+
+        private string? _language;  // язык записи, когда он уже ясен
 
         public WhisperSession() => _ = Task.Run(() =>
         {
@@ -97,8 +102,8 @@ public static class VoiceInput
         /// Язык определяется автоматически: человек, который переключает
         /// раскладку по десять раз в час, говорит на обоих языках, и спрашивать
         /// его перед каждой фразой — худшее, что можно сделать. Но определение
-        /// стоит лишнего прогона, поэтому после двух одинаковых ответов на
-        /// записи длиннее трёх секунд оно больше не повторяется.
+        /// стоит лишнего прогона по полному окну — дороже самого черновика, —
+        /// поэтому, как только язык ясен, оно больше не повторяется.
         /// </summary>
         private async Task<string> RunAsync(byte[] wav, bool partial, CancellationToken ct)
         {
@@ -122,12 +127,10 @@ public static class VoiceInput
                 heard ??= segment.Language;
             }
 
-            if (_language == null && !string.IsNullOrEmpty(heard) && wav.Length > 3 * BytesPerSecond)
-            {
-                if (heard == _guess) _language = heard;
-                _guess = heard;
-            }
-            return CleanText(text.ToString());
+            var clean = CleanText(text.ToString());
+            if (clean.Count(char.IsLetter) >= LettersToTrustLanguage && !string.IsNullOrEmpty(heard))
+                _language ??= heard;
+            return clean;
         }
     }
 
