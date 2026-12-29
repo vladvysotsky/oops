@@ -136,6 +136,17 @@ public sealed class App : IDisposable
 
     private readonly TypingBuffer _buffer = new();
     private readonly ScopeEditor _scope = new();
+
+    private readonly CaseCycle _caseCycle = new();
+
+    /// <summary>
+    /// Где каретка осталась после смены регистра выделения. Пока она там же,
+    /// следующее нажатие продолжает круг, хотя выделения уже нет.
+    /// </summary>
+    private Place _casePlace;
+
+    /// <summary>Счётчик действий сразу после последнего нажатия хоткея.</summary>
+    private int _stepActivity;
     private readonly LayoutTracker _layoutTracker = new();
     /// <summary>
     /// Поток ввода: в нём живут оба хука и выполняется <see cref="OnKeyDown"/>.
@@ -606,7 +617,9 @@ public sealed class App : IDisposable
     private void RunStep(bool layout, DateTime pressedAtUtc, IntPtr window)
     {
         if (_readingSelection) return;
+        var before = Here();
         NoteActivity();     // мы сейчас перепишем текст под идущим переводом или диктовкой
+        _stepActivity = before.Activity + 1;
         if (layout) RefreshLayoutPair();
 
         // Ждём, пока пользователь отпустит модификаторы хоткея: иначе зажатый Ctrl
@@ -625,6 +638,15 @@ public sealed class App : IDisposable
         // приняла бы эту строку за выделение и переписала бы её целиком.
         if (!StillActive(window)) { ResetAll(); return; }
         if (_buffer.Length > 0) { ConvertBufferScope(layout, pressedAtUtc, window); return; }
+
+        // Регистр выделения уже меняли, и каретка стоит сразу за текстом. Читать
+        // выделение здесь нельзя в любом случае: его нет, а Ctrl+C без выделения
+        // во многих редакторах отдаёт всю строку.
+        if (!layout && before == _casePlace)
+        {
+            if (Here() == before with { Activity = before.Activity + 1 }) ContinueCase(window);
+            return;
+        }
 
         // Нажатие, сделанное, пока печаталось предыдущее преобразование
         // выделения, лишнее: выделения уже нет, а многие редакторы на Ctrl+C
@@ -678,17 +700,43 @@ public sealed class App : IDisposable
         // уже показал границу руками, а второго нажатия здесь нет — оно прочтёт
         // то же выделение и примет то же решение.
         if (layout) (converted, target) = LayoutConverter.Convert(selection, literal: true);
-        else converted = ScopeEditor.ToggleCase(selection);
+        else converted = _caseCycle.Start(selection, DateTime.UtcNow);
 
-        if (converted != selection)
+        if (converted != selection && Sender.SendUnicode(converted, window))
         {
-            if (Sender.SendUnicode(converted, window)) SwitchSystemLayout(target);
+            SwitchSystemLayout(target);
+            if (!layout) RememberCasePlace(window);
         }
 
         // Мы переписали не то, что вели в ленте — она больше не отражает экран.
         ResetAll();
         return true;
     }
+
+    /// <summary>
+    /// Следующий регистр только что переписанного выделения: стираем своё и
+    /// печатаем заново. Текст, который вслепую не стереть, не трогаем — его
+    /// можно выделить ещё раз, и круг продолжится.
+    /// </summary>
+    private void ContinueCase(IntPtr window)
+    {
+        var shown = _caseCycle.Current;
+        if (CaseCycle.Rewrite(shown, ScopeEditor.ToggleCase(shown)) == null)
+        {
+            RememberCasePlace(window);
+            return;
+        }
+
+        var next = _caseCycle.Next(DateTime.UtcNow);
+        if (CaseCycle.Rewrite(shown, next) is { } edit
+            && Sender.SendBackspaces(edit.Erase, window)
+            && Sender.SendUnicode(edit.Text, window))
+            RememberCasePlace(window);
+    }
+
+    /// <summary>Наше же нажатие место не меняет, а клик или клавиша, пока мы печатали, — меняет.</summary>
+    private void RememberCasePlace(IntPtr window) =>
+        _casePlace = new Place(window, _stepActivity);
 
     /// <summary>Шаг расширяющейся области по набранному тексту.</summary>
     private void ConvertBufferScope(bool layout, DateTime pressedAtUtc, IntPtr window)

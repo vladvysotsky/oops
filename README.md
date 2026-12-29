@@ -17,7 +17,8 @@ Works in every Windows application: browsers, messengers, IDEs, the terminal.
 
 - **Fixes the keyboard layout** on text you have just typed — between any two
   layouts added to Windows, RU ↔ EN by default.
-- **Switches case** — UPPER ↔ lower, by the same logic.
+- **Switches case** — UPPER ↔ lower, by the same logic. On a selection the
+  presses go round, as in Word: HELLO → hello → HELLO → Hello.
 - **Converts a selection** as a whole, if something is selected with the mouse.
 - **Translates** RU ↔ EN right in the input field — *beta*.
 - **Types what you dictate** — *beta*.

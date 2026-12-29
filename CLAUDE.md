@@ -204,6 +204,17 @@ lands in the wrong window. The conditions it comes back under:
   caret" equals `Original.Length - scopeStart` regardless of how many rewrites
   came before. There is an explicit length check for exotic Unicode. Thread-safe
   (the hook and the UI thread).
+- `Core/CaseCycle.cs` — case on a SELECTION goes round like Shift+F3 in Word:
+  toggle, back, sentence case ("ПРИВЕТ → привет → ПРИВЕТ → Привет"), by the
+  author's decision. Typed text keeps the expanding scope: a second press there
+  already means "everything typed". Typing over a selection drops it, so later
+  presses erase our own text and type it again — only while `Place` is unchanged
+  (`App._casePlace`), and never by reading the selection: there is none, and
+  Ctrl+C without one copies the whole line in many editors. `Rewrite` refuses
+  text where one Backspace is not one character (emoji, combining marks, tabs,
+  indented lines — code editors eat a whole indent level and would reach the text
+  before ours); such text is selected again and the round continues, recognised
+  by content for ten seconds.
 - `Core/TypingBuffer.cs` — the ribbon of typed characters plus the static
   `StartOfLastWords` / `CountWords`. No cursor and no navigation — deliberately.
 - `Core/KeyboardLayouts.cs` + `Core/SystemLayouts.cs` — **any two layouts
