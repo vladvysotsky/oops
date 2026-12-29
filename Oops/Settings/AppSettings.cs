@@ -104,6 +104,9 @@ public sealed class AppSettings
     /// <summary>Список сниппетов: выбрать и вставить, не помня сокращения.</summary>
     public HotkeyConfig SnippetsHotkey { get; set; } = HotkeyConfig.SnippetsDefault;
 
+    /// <summary>Модель распознавания речи, см. <see cref="Core.VoiceModel"/>.</summary>
+    public string VoiceModel { get; set; } = Core.VoiceModel.OpenAi;
+
     /// <summary>Максимальная длина одной записи, секунд.</summary>
     public int VoiceMaxSeconds { get; set; } = 120;
 
@@ -268,6 +271,7 @@ public sealed class AppSettings
 
         if (BufferIdleTimeoutSeconds < 5) BufferIdleTimeoutSeconds = 30;
         if (ExpandWindowSeconds < 1) ExpandWindowSeconds = 2;
+        VoiceModel = Core.VoiceModel.Sanitize(VoiceModel);
         if (VoiceMaxSeconds < 10 || VoiceMaxSeconds > 600) VoiceMaxSeconds = 120;
 
         // Мусор из старого файла (null или неизвестное значение) не должен

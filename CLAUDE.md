@@ -204,6 +204,17 @@ lands in the wrong window. The conditions it comes back under:
   caret" equals `Original.Length - scopeStart` regardless of how many rewrites
   came before. There is an explicit length check for exotic Unicode. Thread-safe
   (the hook and the UI thread).
+- `Core/CaseCycle.cs` — case on a SELECTION goes round like Shift+F3 in Word:
+  toggle, back, sentence case ("ПРИВЕТ → привет → ПРИВЕТ → Привет"), by the
+  author's decision. Typed text keeps the expanding scope: a second press there
+  already means "everything typed". Typing over a selection drops it, so later
+  presses erase our own text and type it again — only while `Place` is unchanged
+  (`App._casePlace`), and never by reading the selection: there is none, and
+  Ctrl+C without one copies the whole line in many editors. `Rewrite` refuses
+  text where one Backspace is not one character (emoji, combining marks, tabs,
+  line breaks — editors add an indent of their own after one and erase it a whole
+  level at a time); such text is selected again and the round continues, recognised
+  by content for ten seconds.
 - `Core/TypingBuffer.cs` — the ribbon of typed characters plus the static
   `StartOfLastWords` / `CountWords`. No cursor and no navigation — deliberately.
 - `Core/KeyboardLayouts.cs` + `Core/SystemLayouts.cs` — **any two layouts
@@ -342,23 +353,43 @@ lands in the wrong window. The conditions it comes back under:
   native `bergamot.dll` ends up as a file next to the exe and the single-file
   portable archive loses translation. **`IncludeAllContentForSelfExtract` is
   mandatory alongside it** — see "Traps".
-- `Core/Recorder.cs` + `Core/VoiceInput.cs` — voice input: NAudio captures the
-  audio, `Whisper.net` (whisper.cpp) recognises it. The recording format,
-  16 kHz/mono/16-bit, is nailed down — whisper.cpp accepts nothing else. The
-  audio lives in memory only: the program already sees every keystroke, writing
-  speech to disk on top of that is out of the question.
-  `WhisperFactory` is created once and lives until exit — the model weighs half
-  a gigabyte, and recreating it would cost seconds before every phrase.
+- `Core/Recorder.cs` + `Core/VoiceInput.cs` + `Core/TinyAsr.cs` — voice input:
+  NAudio captures the audio, one of two models recognises it, the user picks
+  which (`AppSettings.VoiceModel`, labelled "OpenAI" and "Telegram" by the
+  author's decision — the one place in the UI where vendors are named).
+  The recording format, 16 kHz/mono/16-bit, is nailed down — both engines accept
+  nothing else. The audio lives in memory only: the program already sees every
+  keystroke, writing speech to disk on top of that is out of the question.
+  An `IVoiceSession` is one recording; `App.OnVoiceTick` gives it everything
+  recorded so far and types the difference. The engine may change its mind about
+  what was already said, so the typed text is compared with the new one by common
+  prefix: the diverging tail is erased and retyped. A tick is skipped while the
+  previous pass is running — a queue would only fall further behind the speech.
+  Turned off by the `VoiceLiveText` setting.
+  - **OpenAI** (Whisper.net). Whisper cannot "continue": every pass re-parses the
+    recording from the start, in a 30-second window. What makes a pass cheaper:
+    half the logical cores instead of whisper.cpp's four threads; the language is
+    kept once a pass heard enough letters and re-checked only when the recording
+    has grown fourfold (detection is an extra run over the
+    full window, measured dearer than the draft itself); drafts
+    use a narrower window (`WithAudioContextSize`), the final pass the full one.
+    `WhisperFactory` lives until exit — the model weighs half a gigabyte.
+  - **Telegram** (TinyASR) runs in **a separate process**, `oops-tinyasr.exe`,
+    built from `tinyasr/` (Rust) by `tools/build-tinyasr.ps1`. Never link it into
+    oops: it is GPL-3.0 and oops is MIT, and a crash in it must not take down the
+    process that holds the keyboard hook. Its license file ships next to it. It
+    gets only new audio over stdin and remembers the rest; the protocol is at the
+    top of `tinyasr/src/main.rs`. The engine takes exactly ONE language per
+    recording, so the helper detects it among the languages of the
+    layouts installed in Windows plus English and checks again as more is heard. `tinyasr/engine` is an
+    unmodified copy of upstream; the models in `ModelCatalog` come from the same
+    commit and change together with it. Without Rust oops still builds, the model
+    is then shown as unavailable.
+  `VoiceRecognitionTests` run both models on synthesised speech, in CI only
+  (`OOPS_TEST_SPEECH`).
   `LimitReached` in `Recorder` is raised OUTSIDE the lock: the subscriber calls
   `Stop()`, which takes the same lock, and inside it that would deadlock on the
   audio driver's thread.
-  Recognition is **streaming**: once a second `App.OnVoiceTick` runs everything
-  recorded since the start of the phrase and types the difference. Whisper
-  cannot "continue" — it re-parses the whole chunk every time and may change its
-  mind about what was already said, so what has been typed is compared with the
-  new text by common prefix: the diverging tail is erased and retyped. A tick is
-  skipped while the previous pass is still running — a queue of passes would only
-  fall further behind the speech. Turned off by the `VoiceLiveText` setting.
   `VoiceInput.CleanText` is mandatory: Whisper marks non-speech with text in
   square brackets (`[BLANK_AUDIO]`, `[MUSIC]`), and on silence that went
   straight into the input field instead of the phrase.
@@ -616,6 +647,22 @@ auto-update. Invariants that must not be weakened:
   SHA256SUMS.txt before it runs, and deleted on a mismatch; no sums file, or no
   line for exactly this file name, means no installation; the file name in Temp
   carries a random suffix;
+- **SHA256SUMS.txt must be signed** (`Core/UpdateSignature.cs`, ECDSA P-256,
+  `SHA256SUMS.txt.sig`), and the signature is checked before the installer is
+  downloaded. The public key is `Oops/Resources/update-key*.pem`, built into the
+  exe; the private one is the repository secret `UPDATE_SIGNING_KEY`, plus the
+  author's password manager. No key, no signature or a mismatch means no
+  installation. The installer's file name must carry the release's own version
+  (`IsInstallerOf`), or an old, genuinely signed installer could be passed off
+  as a new one. **What this does not cover, by the author's decision to keep the
+  key on GitHub:** whoever can push a tag and run the workflow gets a valid
+  signature.
+  Never replace the public key in one step — installed copies trust only the
+  one they carry and would refuse every update for good. Rotation takes two
+  releases, see `tools/new-update-key.ps1`. Copies that skipped the transitional
+  release know only the old key, so later releases should carry both signatures:
+  `Verify` accepts several, one per line, but `sign-checksums.ps1` writes one for
+  now;
 - `Process.Start(url, UseShellExecute)` launches anything, not just a browser
   (file://, UNC) — every URL coming from external data is checked for https.
 

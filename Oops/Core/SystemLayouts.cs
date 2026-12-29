@@ -54,6 +54,9 @@ public static class SystemLayouts
     /// <summary>Установленные HKL одной строкой — чтобы дёшево заметить, что список поменялся.</summary>
     public static string Signature() => string.Join(",", Handles().Select(h => Id(h)));
 
+    /// <summary>Языки установленных раскладок («en», «ru») — без чтения самих карт.</summary>
+    public static IEnumerable<string> Languages() => Handles().Select(h => Language(h)).Distinct();
+
     /// <summary>
     /// Все установленные раскладки с картами. Раскладку, из которой не удалось
     /// прочитать ни одной буквы, пропускаем: переводить в неё нечего.

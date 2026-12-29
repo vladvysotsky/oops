@@ -81,6 +81,12 @@ try {
     git cat-file -e "origin/main:$notes" 2>$null
     if ($LASTEXITCODE -ne 0) { throw "Нет $notes на origin/main" }
 
+    # 5. Открытый ключ подписи вшит в программу. Без него она отвергла бы все
+    #    следующие обновления. Закрытый проверит сама сборка в первые секунды.
+    if (-not (git ls-tree --name-only origin/main Oops/Resources/ | Where-Object { $_ -like "*/update-key*.pem" })) {
+        throw "На origin/main нет открытого ключа подписи. Создайте его: pwsh -File tools\new-update-key.ps1"
+    }
+
     $commit = git rev-parse --short origin/main
     Write-Host "`nВсё сходится. Тег $tag на origin/main ($commit)." -ForegroundColor Green
     Write-Host (git log --oneline -1 origin/main) -ForegroundColor DarkGray

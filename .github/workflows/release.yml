@@ -46,6 +46,18 @@ jobs:
           "numeric=$numeric"    >> $env:GITHUB_OUTPUT
           Write-Host "Версия: $v (числовая $numeric)"
 
+      # Сразу, а не после установщика: забытый секрет виден за секунды.
+      - name: Check the signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: tools\sign-checksums.ps1 -CheckOnly
+
+      - name: Build the speech helper
+        shell: pwsh
+        run: tools\build-tinyasr.ps1
+
       - name: Test
         run: dotnet test --configuration Release
 
@@ -101,7 +113,9 @@ jobs:
         run: |
           $src = "build\portable\oops.exe"
           if (-not (Test-Path $src)) { throw "Не найден собранный exe: $src" }
-          Compress-Archive -Path $src -DestinationPath "dist\oops-portable-${{ steps.ver.outputs.version }}.zip" -Force
+          # Лицензия распознавателя (GPL) обязана ехать вместе с ним.
+          Copy-Item tinyasr\LICENSE build\portable\oops-tinyasr-LICENSE.txt
+          Compress-Archive -Path $src, build\portable\oops-tinyasr-LICENSE.txt -DestinationPath "dist\oops-portable-${{ steps.ver.outputs.version }}.zip" -Force
 
       # Сборки не подписаны сертификатом, поэтому даём возможность проверить,
       # что скачанный файл — ровно тот, что собрал этот запуск CI.
@@ -113,6 +127,15 @@ jobs:
             ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
             Set-Content dist\SHA256SUMS.txt -Encoding ascii
           Get-Content dist\SHA256SUMS.txt
+
+      # Программа ставит обновление, только если этот файл подписан ключом,
+      # открытая половина которого вшита в неё.
+      - name: Sign the checksums
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: tools\sign-checksums.ps1 dist\SHA256SUMS.txt
 
       # Артефакт — только для ручного запуска без тега: там релиза нет, и это
       # единственный способ забрать собранное. Для тега те же файлы уже лежат в
@@ -152,6 +175,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           name: oops ${{ steps.ver.outputs.version }}
           # body_path идёт ПЕРЕД автогенерацией: action дописывает
           # сгенерированный список изменений после нашего текста.
@@ -161,3 +185,4 @@ jobs:
             dist/*.exe
             dist/*.zip
             dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sig

@@ -66,6 +66,28 @@ public class VoiceTests
     }
 
     [Fact]
+    public void TelegramModelIsPinnedToOneCommitAndChecked()
+    {
+        Assert.Equal(new[] { "en-ru-uk.tzf", "silero_vad.onnx", "tinylid.bin" },
+            ModelCatalog.VoiceTelegram.Files.Select(f => f.Name));
+        foreach (var file in ModelCatalog.VoiceTelegram.Files)
+        {
+            Assert.True(ModelStore.IsTrustedUrl(file.Url), file.Url);
+            Assert.Matches("/[0-9a-f]{40}/", file.Url);   // не ветка: файл по ней может смениться
+            Assert.Equal(64, file.Sha256.Length);
+            Assert.True(file.Gzip);
+        }
+    }
+
+    [Theory]
+    [InlineData("telegram", "telegram")]
+    [InlineData("openai", "openai")]
+    [InlineData(null, "openai")]
+    [InlineData("мусор", "openai")]
+    public void UnknownVoiceModelFallsBackToOpenAi(string? saved, string expected) =>
+        Assert.Equal(expected, VoiceModel.Sanitize(saved));
+
+    [Fact]
     public void WavHeaderDescribesWhatWhisperExpects()
     {
         // 16 кГц, моно, 16 бит — единственный формат, который принимает

@@ -6,6 +6,7 @@ obj/
 publish/
 dist/
 build/
+target/
 
 # Скиллы emilkowalski/skills — чужой код, ставится одной командой
 # (npx skills add emilkowalski/skills), в репозитории ему не место.

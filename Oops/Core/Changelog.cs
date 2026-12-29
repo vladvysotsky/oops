@@ -27,6 +27,13 @@ public static class Changelog
 {
     public static readonly IReadOnlyList<ChangeSet> All = new[]
     {
+        new ChangeSet(new Version(2, 4, 6), new[]
+        {
+            new ChangeEntry("news.2_4_6.signature.title", "news.2_4_6.signature.body"),
+            new ChangeEntry("news.2_4_6.model.title", "news.2_4_6.model.body", HotkeyRef.Voice),
+            new ChangeEntry("news.2_4_6.speed.title", "news.2_4_6.speed.body"),
+            new ChangeEntry("news.2_4_6.case.title", "news.2_4_6.case.body", HotkeyRef.Case),
+        }),
         new ChangeSet(new Version(2, 4, 5), new[]
         {
             new ChangeEntry("news.2_4_5.log.title", "news.2_4_5.log.body"),

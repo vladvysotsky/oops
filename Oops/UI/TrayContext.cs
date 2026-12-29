@@ -144,7 +144,7 @@ public sealed class TrayContext : ApplicationContext
 
         _app.VoiceModelMissing += (_, _) => Notice.Info(null,
             L10n.T("voice.models.title"),
-            L10n.T("voice.models.body", ModelCatalog.VoiceMegabytes),
+            L10n.T("voice.models.body", ModelCatalog.VoiceMegabytes(VoiceInput.Model)),
             L10n.T("voice.models.hint"));
 
         _app.VoiceFailed += (_, ex) => Notice.Error(null,
@@ -564,9 +564,9 @@ public sealed class TrayContext : ApplicationContext
 
             // Сам человек спросил — показываем сразу. Фоновая проверка окно
             // не открывает: она сообщает и ждёт (см. AnnounceUpdate).
-            // Релиз без установщика или суммы ещё выкладывается: подождём
+            // Релиз без установщика, суммы или подписи ещё выкладывается: подождём
             // следующей проверки, поставить его всё равно нельзя.
-            if (silent && (release.InstallerUrl == null || release.ChecksumsUrl == null)) return;
+            if (silent && !release.CanInstall) return;
             if (silent) AnnounceUpdate(release);
             else OfferUpdate(release);
         }

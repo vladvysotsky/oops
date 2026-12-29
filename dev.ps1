@@ -78,6 +78,9 @@ try {
         Start-Sleep -Milliseconds 500
     }
 
+    Step "Распознаватель речи (модель Telegram)"
+    & (Join-Path $RepoRoot "tools\build-tinyasr.ps1") -Optional
+
     if (-not $NoTest) {
         Step "Тесты"
         dotnet test;                     Assert-LastExitCode "dotnet test"
