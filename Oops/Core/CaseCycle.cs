@@ -73,8 +73,8 @@ public sealed class CaseCycle
     /// сколько стереть и что напечатать. Совпадающее начало не трогаем.
     ///
     /// null — стирать вслепую нельзя: один Backspace там убирает не один символ.
-    /// Это эмодзи и составные буквы, а ещё отступы — редакторы кода съедают их
-    /// целой ступенью, и мы стёрли бы чужой текст перед своим.
+    /// Это эмодзи и составные буквы, а ещё переводы строк: редакторы добавляют
+    /// после них свой отступ и стирают его целой ступенью — счёт сбивается.
     /// </summary>
     public static (int Erase, string Text)? Rewrite(string from, string to)
     {
@@ -85,8 +85,6 @@ public sealed class CaseCycle
         for (int i = common; i < from.Length; i++)
         {
             char c = from[i];
-            if (c is ' ' or '\t' && i > 0 && from[i - 1] == '\n') return null;
-            if (c == '\n') continue;
             if (char.IsControl(c) || char.IsSurrogate(c)) return null;
             if (char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark
                 or UnicodeCategory.EnclosingMark or UnicodeCategory.Format) return null;

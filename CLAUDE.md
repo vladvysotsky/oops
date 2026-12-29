@@ -212,8 +212,8 @@ lands in the wrong window. The conditions it comes back under:
   (`App._casePlace`), and never by reading the selection: there is none, and
   Ctrl+C without one copies the whole line in many editors. `Rewrite` refuses
   text where one Backspace is not one character (emoji, combining marks, tabs,
-  indented lines — code editors eat a whole indent level and would reach the text
-  before ours); such text is selected again and the round continues, recognised
+  line breaks — editors add an indent of their own after one and erase it a whole
+  level at a time); such text is selected again and the round continues, recognised
   by content for ten seconds.
 - `Core/TypingBuffer.cs` — the ribbon of typed characters plus the static
   `StartOfLastWords` / `CountWords`. No cursor and no navigation — deliberately.

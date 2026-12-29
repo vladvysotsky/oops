@@ -645,6 +645,8 @@ public sealed class App : IDisposable
         if (!layout && before == _casePlace)
         {
             if (Here() == before with { Activity = before.Activity + 1 }) ContinueCase(window);
+            // Нажатие, ждавшее в очереди, выделения тоже не найдёт.
+            _selectionDoneUtc = DateTime.UtcNow;
             return;
         }
 

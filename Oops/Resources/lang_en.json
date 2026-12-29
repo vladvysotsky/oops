@@ -149,7 +149,7 @@
   "news.2_4_5.voice.title": "The microphone turns off with the app",
   "news.2_4_5.window.body": "If you switch windows or click elsewhere while a translation or transcript is being prepared, the app erases and types nothing. The text is not lost: click the notification or choose “Show the text that was not typed” in the tray menu, and copy it from there.",
   "news.2_4_5.window.title": "Text no longer goes to the wrong window",
-  "news.2_4_6.case.body": "Select text and keep pressing the hotkey: HELLO → hello → HELLO → Hello. No need to select it again before each press.",
+  "news.2_4_6.case.body": "Select text and keep pressing the hotkey: HELLO → hello → HELLO → Hello. A single line does not have to be selected again, several lines do.",
   "news.2_4_6.case.title": "Case of a selection goes round, as in Word",
   "news.2_4_6.model.body": "Settings → “Behaviour” → “Voice input”. The Telegram model is twelve times smaller and faster, and knows English, Russian and Ukrainian. The OpenAI model is the one used so far. Pick one, press “Download model” and save.",
   "news.2_4_6.model.title": "Dictation: choose the model",

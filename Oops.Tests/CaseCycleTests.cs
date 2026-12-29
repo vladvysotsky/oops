@@ -56,12 +56,12 @@ public class CaseCycleTests
     {
         Assert.Equal((5, "ривет"), CaseCycle.Rewrite("ПРИВЕТ", "Привет"));
         Assert.Equal((4, "мама"), CaseCycle.Rewrite("    МАМА", "    мама"));
-        Assert.Equal((8, "один\nдва"), CaseCycle.Rewrite("ОДИН\nДВА", "один\nдва"));
     }
 
     [Theory]
     [InlineData("привет 😀", "ПРИВЕТ 😀")]
-    [InlineData("если\n    то", "ЕСЛИ\n    ТО")]
+    [InlineData("один\nдва", "ОДИН\nДВА")]
+    [InlineData("    мама\n", "    МАМА\n")]
     [InlineData("а\tб", "А\tБ")]
     public void TextThatBackspaceDoesNotEraseOneByOneIsNotTouched(string from, string to) =>
         Assert.Null(CaseCycle.Rewrite(from, to));
